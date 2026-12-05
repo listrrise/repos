@@ -38,6 +38,7 @@ static __weak UIView *gDLLockScreenView = nil;
 static void DLRefreshAll(void);
 static void DLApplyWallpaperToView(UIView *view);
 static void DLRefreshWallpaper(void);
+static UIView *DLLockScreenViewFromManager(void);
 
 static void DLLoadPrefs(void) {
 	NSDictionary *p = [NSDictionary dictionaryWithContentsOfFile:kDLPrefsPath];
@@ -218,6 +219,57 @@ static void DLApplyClockToDateView(UIView *dateView) {
 	}
 
 	gDLClockBusy = NO;
+}
+
+// ---- поиск часов без привязки к конкретному имени класса ----
+// На разных прошивках контейнер часов называется по-разному, поэтому
+// опираемся на имя класса (Date/Clock/Time) + наличие крупной метки.
+
+static BOOL DLViewHasBigLabel(UIView *root) {
+	UILabel *l = DLLargestLabel(root, nil);
+	return l && l.font.pointSize >= 24.0;
+}
+
+static UIView *DLFindClockView(UIView *root, NSInteger depth) {
+	if (!root || depth > 16) return nil;
+	for (UIView *v in root.subviews) {
+		NSString *cn = NSStringFromClass([v class]);
+		BOOL nameOK =
+			([cn rangeOfString:@"Date"  options:NSCaseInsensitiveSearch].location != NSNotFound) ||
+			([cn rangeOfString:@"Clock" options:NSCaseInsensitiveSearch].location != NSNotFound) ||
+			([cn rangeOfString:@"Time"  options:NSCaseInsensitiveSearch].location != NSNotFound);
+		if (nameOK && DLViewHasBigLabel(v)) {
+			UIView *deeper = DLFindClockView(v, depth + 1);
+			return deeper ?: v;
+		}
+		UIView *found = DLFindClockView(v, depth + 1);
+		if (found) return found;
+	}
+	return nil;
+}
+
+static void DLCollectBigLabels(UIView *root, UIView *ref, CGFloat maxY, UILabel **best) {
+	for (UIView *v in root.subviews) {
+		if ([v isKindOfClass:[UILabel class]]) {
+			UILabel *l = (UILabel *)v;
+			CGRect r = [l convertRect:l.bounds toView:ref];
+			if (CGRectGetMidY(r) < maxY && l.font.pointSize > (*best).font.pointSize) *best = l;
+		}
+		DLCollectBigLabels(v, ref, maxY, best);
+	}
+}
+
+// Если класс не опознан — берём самую крупную метку в верхней части экрана.
+static UIView *DLClockViewForLock(UIView *lockView) {
+	if (!lockView) return nil;
+	UIView *v = DLFindClockView(lockView, 0);
+	if (v) return v;
+
+	UILabel *best = nil;
+	CGFloat maxY = CGRectGetHeight(lockView.bounds) * 0.55;
+	DLCollectBigLabels(lockView, lockView, maxY, &best);
+	if (best && best.font.pointSize >= 28.0) return best.superview ?: best;
+	return nil;
 }
 
 // ======================= Виджеты под часами ==========================
@@ -413,13 +465,13 @@ static BOOL DLCalendarAvailable(void) {
 
 @interface DLWidgetsController : NSObject
 + (instancetype)shared;
-- (void)layoutForDateView:(UIView *)dateView;
-- (void)removeForDateView:(UIView *)dateView;
+- (void)layoutForLockView:(UIView *)lockView;
+- (void)removeForLockView:(UIView *)lockView;
 - (void)refreshAll;
 @end
 
 @implementation DLWidgetsController {
-	NSHashTable *_dateViews;
+	NSHashTable *_lockViews;
 }
 
 + (instancetype)shared {
@@ -431,77 +483,79 @@ static BOOL DLCalendarAvailable(void) {
 
 - (instancetype)init {
 	self = [super init];
-	if (self) _dateViews = [NSHashTable weakObjectsHashTable];
+	if (self) _lockViews = [NSHashTable weakObjectsHashTable];
 	return self;
 }
 
-- (void)layoutForDateView:(UIView *)dateView {
-	if (!dateView) return;
-	[_dateViews addObject:dateView];
-
-	UIView *host = dateView.superview;
-	if (!host) return;
+// Виджеты кладём прямо во вью локскрина и позиционируем по реальному
+// кадру часов — не зависим от того, как называется их контейнер.
+- (void)layoutForLockView:(UIView *)lockView {
+	if (!lockView) return;
+	[_lockViews addObject:lockView];
 
 	BOOL on = DLEnabled && DLWidgetsEnabled && (DLWidgetBattery || DLWidgetCalendar);
-	DLWidgetsView *wv = objc_getAssociatedObject(dateView, kDLWidgetsKey);
+	DLWidgetsView *wv = objc_getAssociatedObject(lockView, kDLWidgetsKey);
 
 	if (!on) {
 		if (wv) {
 			[wv removeFromSuperview];
-			objc_setAssociatedObject(dateView, kDLWidgetsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+			objc_setAssociatedObject(lockView, kDLWidgetsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		}
+		return;
+	}
+
+	UIView *clock = DLClockViewForLock(lockView);
+	if (!clock) {
+		if (wv) wv.hidden = YES;
 		return;
 	}
 
 	if (!wv) {
 		wv = [[DLWidgetsView alloc] initWithFrame:CGRectZero];
-		objc_setAssociatedObject(dateView, kDLWidgetsKey, wv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		[host addSubview:wv];
+		objc_setAssociatedObject(lockView, kDLWidgetsKey, wv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		[lockView addSubview:wv];
 	}
 
-	CGFloat hostW = CGRectGetWidth(host.bounds);
+	// Если нашли только метку времени — берём её компактный контейнер,
+	// чтобы виджеты встали ниже строки с датой, а не поверх неё.
+	UIView *anchor = clock;
+	if ([clock isKindOfClass:[UILabel class]] && clock.superview) {
+		UIView *sup = clock.superview;
+		if (CGRectGetHeight(sup.bounds) < CGRectGetHeight(lockView.bounds) * 0.5) anchor = sup;
+	}
+	CGRect cf = [anchor convertRect:anchor.bounds toView:lockView];
+	CGFloat hostW = CGRectGetWidth(lockView.bounds);
+	if (hostW < 1.0) hostW = [UIScreen mainScreen].bounds.size.width;
 	CGFloat width = MIN(hostW - 44.0, 348.0);
 	if (width < 120.0) width = MAX(120.0, hostW - 24.0);
-	CGRect f = CGRectMake((hostW - width) / 2.0,
-		CGRectGetMaxY(dateView.frame) + DLWidgetsOffset, width, 72.0);
+	CGFloat y = CGRectGetMaxY(cf) + DLWidgetsOffset;
+	CGRect f = CGRectMake((hostW - width) / 2.0, y, width, 72.0);
 	if (!CGRectEqualToRect(wv.frame, f)) wv.frame = f;
 	if (wv.hidden) wv.hidden = NO;
 }
 
-- (void)removeForDateView:(UIView *)dateView {
-	if (!dateView) return;
-	DLWidgetsView *wv = objc_getAssociatedObject(dateView, kDLWidgetsKey);
+- (void)removeForLockView:(UIView *)lockView {
+	if (!lockView) return;
+	DLWidgetsView *wv = objc_getAssociatedObject(lockView, kDLWidgetsKey);
 	if (wv) {
 		[wv removeFromSuperview];
-		objc_setAssociatedObject(dateView, kDLWidgetsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		objc_setAssociatedObject(lockView, kDLWidgetsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	}
-}
-
-- (void)walk:(UIView *)v {
-	Class dvc = NSClassFromString(@"SBFLockScreenDateView");
-	if (dvc && [v isKindOfClass:dvc]) {
-		DLApplyClockToDateView(v);
-		if (DLEnabled) {
-			[self layoutForDateView:v];
-			DLWidgetsView *wv = objc_getAssociatedObject(v, kDLWidgetsKey);
-			[wv refresh];
-		} else {
-			[self removeForDateView:v];
-		}
-	}
-	for (UIView *s in [v.subviews copy]) [self walk:s];
 }
 
 - (void)refreshAll {
-	NSArray *views = [_dateViews allObjects];
+	NSArray *views = [_lockViews allObjects];
 	if (views.count == 0) {
-		// Пока дата-вью не зарегистрировалась — один раз ищем по окнам.
-		for (UIWindow *w in [[UIApplication sharedApplication] windows]) [self walk:w];
-		return;
+		UIView *lv = gDLLockScreenView ?: DLLockScreenViewFromManager();
+		if (lv) views = @[lv];
 	}
+	if (views.count == 0) return;
+
 	for (UIView *v in views) {
-		DLApplyClockToDateView(v);
-		[self layoutForDateView:v];
+		if (!v.window) continue;
+		UIView *clock = DLClockViewForLock(v);
+		if (clock) DLApplyClockToDateView(clock);
+		[self layoutForLockView:v];
 		DLWidgetsView *wv = objc_getAssociatedObject(v, kDLWidgetsKey);
 		[wv refresh];
 	}
@@ -580,88 +634,49 @@ static UIImage *DLCurrentWallpaperImage(CGSize size, CGFloat scale) {
 	return img;
 }
 
-// Ищем системную вью обоев, чтобы вставить картинку прямо над ней,
-// а не под непрозрачный фон.
-static UIView *DLFindWallpaperView(UIView *root, NSInteger depth) {
-	if (!root || depth > 8) return nil;
-	for (UIView *v in root.subviews) {
-		NSString *cn = NSStringFromClass([v class]);
-		if ([cn rangeOfString:@"Wallpaper"].location != NSNotFound) return v;
-		UIView *found = DLFindWallpaperView(v, depth + 1);
-		if (found) return found;
-	}
-	return nil;
-}
-
-// Ставим картинку над системными обоями локскрина: часы/виджеты/
-// уведомления остаются сверху.
+// Ставим картинку в самый низ вью локскрина: над её фоном, но под
+// часами, уведомлениями и остальным содержимым. Системные вью обоев
+// не трогаем — на iOS 12 их картинка часто лежит в невидимом/нулевом
+// контейнере, из-за чего подмена не давала видимого результата.
 static void DLApplyWallpaperToView(UIView *view) {
 	if (!view) return;
-	UIImageView *iv = objc_getAssociatedObject(view, kDLWallpaperViewKey);
+	UIView *host = view;
+	UIImageView *iv = objc_getAssociatedObject(host, kDLWallpaperViewKey);
 
-	UIView *root = view.window ?: view;
-	UIView *anchor = DLFindWallpaperView(root, 0);
-	if (anchor == view) anchor = nil;
-	UIView *container = anchor.superview ?: view;
-
-	UIImage *img = DLEnabled ? DLCurrentWallpaperImage(container.bounds.size, [UIScreen mainScreen].scale) : nil;
-
-	// Если нашли сам системный UIImageView обоев — просто подменяем картинку.
-	if (img && [anchor isKindOfClass:[UIImageView class]]) {
-		UIImageView *wiv = (UIImageView *)anchor;
-		UIImage *orig = objc_getAssociatedObject(wiv, kDLOrigWallpaperKey);
-		if (!orig && wiv.image != img) {
-			objc_setAssociatedObject(wiv, kDLOrigWallpaperKey, wiv.image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		}
-		if (wiv.image != img) wiv.image = img;
-		wiv.contentMode = UIViewContentModeScaleAspectFill;
-		wiv.clipsToBounds = YES;
-		if (iv) {
-			[iv removeFromSuperview];
-			objc_setAssociatedObject(view, kDLWallpaperViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		}
-		return;
-	}
+	BOOL want = DLEnabled && (DLWallpaperSelectionKey() != nil);
+	CGSize size = host.bounds.size;
+	if (size.width < 1 || size.height < 1) size = [UIScreen mainScreen].bounds.size;
+	UIImage *img = want ? DLCurrentWallpaperImage(size, [UIScreen mainScreen].scale) : nil;
 
 	if (!img) {
-		if ([anchor isKindOfClass:[UIImageView class]]) {
-			UIImage *orig = objc_getAssociatedObject(anchor, kDLOrigWallpaperKey);
-			if (orig) ((UIImageView *)anchor).image = orig;
-		}
 		if (iv) {
 			[iv removeFromSuperview];
-			objc_setAssociatedObject(view, kDLWallpaperViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+			objc_setAssociatedObject(host, kDLWallpaperViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		}
 		return;
 	}
 
 	if (!iv) {
-		iv = [[UIImageView alloc] initWithFrame:container.bounds];
+		iv = [[UIImageView alloc] initWithFrame:host.bounds];
 		iv.contentMode = UIViewContentModeScaleAspectFill;
 		iv.clipsToBounds = YES;
 		iv.userInteractionEnabled = NO;
-		iv.backgroundColor = [UIColor blackColor];
 		iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-		objc_setAssociatedObject(view, kDLWallpaperViewKey, iv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		objc_setAssociatedObject(host, kDLWallpaperViewKey, iv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	}
 
-	if (anchor) {
-		NSArray *subs = container.subviews;
-		NSUInteger ai = [subs indexOfObject:anchor];
-		NSUInteger ii = [subs indexOfObject:iv];
-		if (ii == NSNotFound || ii != ai + 1) [container insertSubview:iv aboveSubview:anchor];
-	} else if (iv.superview != container) {
-		[container insertSubview:iv atIndex:0];
-	} else if ([container.subviews firstObject] != iv) {
-		[container sendSubviewToBack:iv];
+	if (iv.superview != host) {
+		[host insertSubview:iv atIndex:0];
+	} else if ([host.subviews firstObject] != iv) {
+		[host sendSubviewToBack:iv];
 	}
-
 	if (iv.image != img) iv.image = img;
-	if (!CGRectEqualToRect(iv.frame, container.bounds)) iv.frame = container.bounds;
+	if (!CGRectEqualToRect(iv.frame, host.bounds)) iv.frame = host.bounds;
 }
 
 static void DLRefreshWallpaper(void) {
-	DLApplyWallpaperToView(gDLLockScreenView);
+	UIView *v = gDLLockScreenView ?: DLLockScreenViewFromManager();
+	DLApplyWallpaperToView(v);
 }
 
 static void DLNoteLockScreenView(UIView *v) {
@@ -670,24 +685,51 @@ static void DLNoteLockScreenView(UIView *v) {
 	DLApplyWallpaperToView(v);
 }
 
+// ---- доступ к SpringBoard без привязки к приватным заголовкам ----
+
+static id DLSBLockScreenManager(void) {
+	static Class cls = Nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ cls = NSClassFromString(@"SBLockScreenManager"); });
+	if (!cls || ![cls respondsToSelector:@selector(sharedInstance)]) return nil;
+	return ((id (*)(id, SEL))objc_msgSend)(cls, @selector(sharedInstance));
+}
+
+// Вью локскрина через менеджер: работает, даже если наши хуки на
+// SBLockScreenViewController не сработали (другое имя класса и т.п.).
+static UIView *DLLockScreenViewFromManager(void) {
+	id m = DLSBLockScreenManager();
+	if (!m) return nil;
+
+	id vc = nil;
+	SEL sel = NSSelectorFromString(@"lockScreenViewController");
+	if ([m respondsToSelector:sel]) {
+		vc = ((id (*)(id, SEL))objc_msgSend)(m, sel);
+	}
+	if (!vc) {
+		@try { vc = [m valueForKey:@"lockScreenViewController"]; }
+		@catch (__unused NSException *e) { vc = nil; }
+	}
+	if (![vc isKindOfClass:[UIViewController class]]) return nil;
+	return ((UIViewController *)vc).view;
+}
+
 // Реально ли сейчас показан локскрин (а не домашний экран).
 static BOOL DLLockScreenIsShowing(void) {
-	Class mgr = objc_getClass("SBLockScreenManager");
-	if (mgr) {
-		id m = nil;
-		if ([mgr respondsToSelector:@selector(sharedInstance)]) {
-			m = ((id (*)(id, SEL))objc_msgSend)(mgr, @selector(sharedInstance));
+	id m = DLSBLockScreenManager();
+	if (m) {
+		if ([m respondsToSelector:@selector(isUILocked)]) {
+			return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isUILocked));
 		}
-		if (m) {
-			if ([m respondsToSelector:@selector(isUILocked)]) {
-				return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isUILocked));
-			}
-			if ([m respondsToSelector:@selector(isLocked)]) {
-				return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isLocked));
-			}
+		if ([m respondsToSelector:@selector(isLocked)]) {
+			return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isLocked));
+		}
+		if ([m respondsToSelector:@selector(isLockScreenVisible)]) {
+			return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isLockScreenVisible));
 		}
 	}
-	return gDLLockScreenView != nil;
+	UIView *v = gDLLockScreenView ?: DLLockScreenViewFromManager();
+	return v != nil && v.window != nil;
 }
 
 // ===================== Окно-оверлей поверх локскрина =================
@@ -739,7 +781,8 @@ static BOOL DLLockScreenIsShowing(void) {
 	w.hidden = NO;
 	_window = w;
 
-	// Появление «как в iOS 16»: лёгкий зум + затухание
+	// Появление «как в iOS 16»: лёгкий зум + затухание.
+	// Окно не делаем key — иначе локскрин может потерять фокус.
 	_gallery.view.alpha = 0.0;
 	_gallery.view.transform = CGAffineTransformMakeScale(0.96, 0.96);
 	[UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionCurveEaseOut
@@ -752,15 +795,17 @@ static BOOL DLLockScreenIsShowing(void) {
 - (void)close {
 	UIWindow *w = _window;
 	if (!w) return;
-	_window = nil;
+	// Окно снимаем только после анимации: иначе повторный удар по
+	// локскрину создаёт второе окно поверх ещё не исчезнувшего.
 	_gallery = nil;
 
 	[UIView animateWithDuration:0.18 animations:^{
 		w.alpha = 0.0;
-		w.rootViewController.view.transform = CGAffineTransformMakeScale(1.03, 1.03);
 	} completion:^(BOOL finished) {
 		w.hidden = YES;
 		w.rootViewController = nil;
+		w.alpha = 1.0;
+		if (self->_window == w) self->_window = nil;
 	}];
 }
 
@@ -829,6 +874,8 @@ static BOOL DLLockScreenIsShowing(void) {
 	UIView *_bottom;
 	UIButton *_customizeBtn;
 	UIButton *_applyBtn;
+	UIImageView *_bgView;
+	UIView *_dim;
 	NSInteger _selected;
 	BOOL _loadingPhotos;
 }
@@ -853,6 +900,22 @@ static BOOL DLLockScreenIsShowing(void) {
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.view.backgroundColor = [UIColor blackColor];
+
+	// Фон «как в iOS 16»: текущие обои под тёмной вуалью.
+	UIImage *bg = DLCurrentWallpaperImage(self.view.bounds.size, [UIScreen mainScreen].scale);
+	if (bg) {
+		_bgView = [[UIImageView alloc] initWithImage:bg];
+		_bgView.contentMode = UIViewContentModeScaleAspectFill;
+		_bgView.clipsToBounds = YES;
+		_bgView.userInteractionEnabled = NO;
+		_bgView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+		[self.view addSubview:_bgView];
+	}
+	_dim = [[UIView alloc] init];
+	_dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.62];
+	_dim.userInteractionEnabled = NO;
+	_dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	[self.view addSubview:_dim];
 
 	_header = [[UIView alloc] init];
 	[self.view addSubview:_header];
@@ -910,6 +973,8 @@ static BOOL DLLockScreenIsShowing(void) {
 	[super viewDidLayoutSubviews];
 	CGFloat W = self.view.bounds.size.width;
 	CGFloat H = self.view.bounds.size.height;
+	_bgView.frame = self.view.bounds;
+	_dim.frame = self.view.bounds;
 	UIEdgeInsets safe = UIEdgeInsetsZero;
 	if (@available(iOS 11.0, *)) safe = self.view.safeAreaInsets;
 
@@ -1428,22 +1493,97 @@ static BOOL DLLockScreenIsShowing(void) {
 	[self trigger];
 }
 
+- (BOOL)lockScreenVisible {
+	if (!DLLockScreenIsShowing()) return NO;
+	UIView *lv = gDLLockScreenView;
+	if (!lv) {
+		lv = DLLockScreenViewFromManager();
+		if (lv) gDLLockScreenView = lv;
+	}
+	if (!lv || !lv.window) return NO;
+	if (lv.hidden || lv.alpha < 0.01) return NO;
+	return YES;
+}
+
 - (void)trigger {
 	if (!DLEnabled || !DLLongPress) return;
-	// Экран блокировки должен быть реально на экране.
-	UIView *lv = gDLLockScreenView;
-	if (!lv || !lv.window || lv.hidden || lv.alpha < 0.01) return;
-	if (!DLLockScreenIsShowing()) return;
 	if ([[DLOverlay shared] isOpen]) return;
+	// Экран блокировки должен быть реально на экране.
+	if (![self lockScreenVisible]) return;
 
 	UIImpactFeedbackGenerator *h =
 		[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
 	[h impactOccurred];
 
+	// Страховка: тянем локскрин из менеджера, даже если хуки не сработали.
+	if (!gDLLockScreenView) DLNoteLockScreenView(DLLockScreenViewFromManager());
 	[[DLOverlay shared] open];
 }
 
 @end
+
+// ==================== Сторож состояния локскрина =====================
+// Хуки на приватные классы могут не сработать на нестандартной сборке
+// iOS 12, поэтому раз в 0.5 с на всякий случай находим локскрин сами:
+// вешаем жест, применяем часы и виджеты, возвращаем обои.
+
+@interface DLLockWatcher : NSObject
++ (instancetype)shared;
+- (void)start;
+- (void)sync;
+@end
+
+@implementation DLLockWatcher
+
++ (instancetype)shared {
+	static DLLockWatcher *w;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ w = [[DLLockWatcher alloc] init]; });
+	return w;
+}
+
+- (void)start {
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		NSTimer *t = [NSTimer timerWithTimeInterval:0.5 target:self
+			selector:@selector(onTick:) userInfo:nil repeats:YES];
+		[[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
+	});
+}
+
+- (void)onTick:(NSTimer *)t { [self sync]; }
+
+- (void)sync {
+	if (!DLLockScreenIsShowing()) {
+		// Локскрина нет — закрываем галерею, если она почему-то осталась.
+		[[DLOverlay shared] close];
+		return;
+	}
+
+	UIView *lv = gDLLockScreenView;
+	if (!lv || !lv.window) {
+		UIView *fresh = DLLockScreenViewFromManager();
+		if (fresh && fresh.window) lv = fresh;
+	}
+	if (!lv || !lv.window) return;
+
+	DLNoteLockScreenView(lv);
+	[[DLGesture shared] attach:lv];
+	if (lv.window) [[DLGesture shared] attach:lv.window];
+
+	UIView *clock = DLClockViewForLock(lv);
+	if (clock) DLApplyClockToDateView(clock);
+	[[DLWidgetsController shared] layoutForLockView:lv];
+}
+
+@end
+
+static void DLStateCallback(CFNotificationCenterRef center, void *observer,
+		CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[[DLLockWatcher shared] sync];
+	});
+}
 
 // ============================== Хуки =================================
 
@@ -1452,32 +1592,41 @@ static BOOL DLLockScreenIsShowing(void) {
 - (void)didMoveToWindow {
 	%orig;
 	UIView *v = (UIView *)self;
-	if (v.window) {
-		DLApplyClockToDateView(v);
-		[[DLWidgetsController shared] layoutForDateView:v];
-		[[DLGesture shared] attach:v.window];
-	}
+	if (!v.window) return;
+	DLApplyClockToDateView(v);
+	UIView *lv = gDLLockScreenView ?: DLLockScreenViewFromManager();
+	if (lv && lv != v) [[DLWidgetsController shared] layoutForLockView:lv];
+	[[DLGesture shared] attach:v.window];
 }
 
 - (void)layoutSubviews {
 	%orig;
-	DLApplyClockToDateView((UIView *)self);
-	[[DLWidgetsController shared] layoutForDateView:(UIView *)self];
+	UIView *v = (UIView *)self;
+	DLApplyClockToDateView(v);
+	UIView *lv = gDLLockScreenView ?: DLLockScreenViewFromManager();
+	if (lv) [[DLWidgetsController shared] layoutForLockView:lv];
 }
 
 %end
-
 %hook SBFLockScreenDateViewController
 
 - (void)viewDidLayoutSubviews {
 	%orig;
+	UIView *root = ((UIViewController *)self).view;
 	Class dvc = NSClassFromString(@"SBFLockScreenDateView");
-	for (UIView *v in ((UIViewController *)self).view.subviews) {
-		if ([v isKindOfClass:dvc]) {
+	BOOL applied = NO;
+	for (UIView *v in root.subviews) {
+		if (dvc && [v isKindOfClass:dvc]) {
 			DLApplyClockToDateView(v);
-			[[DLWidgetsController shared] layoutForDateView:v];
+			applied = YES;
 		}
 	}
+	if (!applied) {
+		UIView *clock = DLFindClockView(root, 0);
+		if (clock) DLApplyClockToDateView(clock);
+	}
+	UIView *lv = gDLLockScreenView ?: DLLockScreenViewFromManager();
+	if (lv) [[DLWidgetsController shared] layoutForLockView:lv];
 }
 
 %end
@@ -1500,7 +1649,9 @@ static BOOL DLLockScreenIsShowing(void) {
 
 - (void)viewDidLayoutSubviews {
 	%orig;
-	DLNoteLockScreenView(((UIViewController *)self).view);
+	UIView *v = ((UIViewController *)self).view;
+	DLNoteLockScreenView(v);
+	[[DLWidgetsController shared] layoutForLockView:v];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -1529,7 +1680,9 @@ static BOOL DLLockScreenIsShowing(void) {
 
 - (void)viewDidLayoutSubviews {
 	%orig;
-	DLNoteLockScreenView(((UIViewController *)self).view);
+	UIView *v = ((UIViewController *)self).view;
+	DLNoteLockScreenView(v);
+	[[DLWidgetsController shared] layoutForLockView:v];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -1544,4 +1697,15 @@ static BOOL DLLockScreenIsShowing(void) {
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
 		(CFNotificationCallback)DLPrefsCallback, (__bridge CFStringRef)kDLNotify, NULL,
 		CFNotificationSuspensionBehaviorDeliverImmediately);
+
+	// Мгновенно реагируем на блокировку/разблокировку, а не ждём таймер.
+	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
+		(CFNotificationCallback)DLStateCallback,
+		CFSTR("com.apple.springboard.lockstate"), NULL,
+		CFNotificationSuspensionBehaviorDeliverImmediately);
+
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[[DLLockWatcher shared] start];
+		[[DLLockWatcher shared] sync];
+	});
 }
