@@ -78,6 +78,7 @@ static const void *kDLGestureKey  = &kDLGestureKey;
 static const void *kDLOrigFontKey = &kDLOrigFontKey;
 static const void *kDLWidgetsKey  = &kDLWidgetsKey;
 static const void *kDLWallpaperViewKey = &kDLWallpaperViewKey;
+static const void *kDLOrigWallpaperKey = &kDLOrigWallpaperKey;
 
 static UIColor *DLColor(unsigned int hex) {
 	return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
@@ -605,7 +606,28 @@ static void DLApplyWallpaperToView(UIView *view) {
 
 	UIImage *img = DLEnabled ? DLCurrentWallpaperImage(container.bounds.size, [UIScreen mainScreen].scale) : nil;
 
+	// Если нашли сам системный UIImageView обоев — просто подменяем картинку.
+	if (img && [anchor isKindOfClass:[UIImageView class]]) {
+		UIImageView *wiv = (UIImageView *)anchor;
+		UIImage *orig = objc_getAssociatedObject(wiv, kDLOrigWallpaperKey);
+		if (!orig && wiv.image != img) {
+			objc_setAssociatedObject(wiv, kDLOrigWallpaperKey, wiv.image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		}
+		if (wiv.image != img) wiv.image = img;
+		wiv.contentMode = UIViewContentModeScaleAspectFill;
+		wiv.clipsToBounds = YES;
+		if (iv) {
+			[iv removeFromSuperview];
+			objc_setAssociatedObject(view, kDLWallpaperViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		}
+		return;
+	}
+
 	if (!img) {
+		if ([anchor isKindOfClass:[UIImageView class]]) {
+			UIImage *orig = objc_getAssociatedObject(anchor, kDLOrigWallpaperKey);
+			if (orig) ((UIImageView *)anchor).image = orig;
+		}
 		if (iv) {
 			[iv removeFromSuperview];
 			objc_setAssociatedObject(view, kDLWallpaperViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
