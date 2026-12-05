@@ -609,8 +609,8 @@ typedef NS_ENUM(NSInteger, DIContentType) {
 	_cardLock.frame = _artworkView.frame;
 	_cardBattery.frame = _artworkView.frame;
 	_cardVol.frame = CGRectMake(pad, (H - 10.0) / 2.0, W - pad * 2.0, 10.0);
-	_torchSlider.frame = CGRectMake(tx, H - 52.0, tw, 30.0);
 	CGFloat tx = pad + iconSize + 14.0, tw = W - tx - pad;
+	_torchSlider.frame = CGRectMake(tx, H - 52.0, tw, 30.0);
 	_titleLabel.frame = CGRectMake(tx, iconY + 4.0, tw, 22.0);
 	_subtitleLabel.frame = CGRectMake(tx, iconY + 28.0, tw, 20.0);
 }
