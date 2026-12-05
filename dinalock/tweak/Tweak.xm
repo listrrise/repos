@@ -1,0 +1,1319 @@
+#import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <EventKit/EventKit.h>
+#include <notify.h>
+#include <objc/runtime.h>
+#include <objc/message.h>
+
+// ======================================================================
+//  dinalock — экран блокировки в духе iOS 16 для iOS 12:
+//   • удержание на локскрине → галерея обоев с кнопкой «Настроить»
+//   • настройка часов (стиль/размер/сдвиг)
+//   • виджеты под часами (батарея, календарь)
+// ======================================================================
+
+// ============================ Настройки ==============================
+
+static NSString *const kDLPrefsPath = @"/var/mobile/Library/Preferences/com.listrise.dinalock.plist";
+static NSString *const kDLNotify    = @"com.listrise.dinalock/prefs.changed";
+
+static BOOL      DLEnabled        = YES;
+static BOOL      DLLongPress      = YES;
+static BOOL      DLClockEnabled   = YES;
+static NSInteger DLClockStyle     = 1;    // 0 тонкие, 1 жирные, 2 сериф, 3 моно
+static CGFloat   DLClockSize      = 82.0;
+static CGFloat   DLClockOffset    = 0.0;
+static BOOL      DLWidgetsEnabled = YES;
+static BOOL      DLWidgetBattery  = YES;
+static BOOL      DLWidgetCalendar = YES;
+static CGFloat   DLWidgetsOffset  = 6.0;
+
+static void DLRefreshAll(void);
+
+static void DLLoadPrefs(void) {
+	NSDictionary *p = [NSDictionary dictionaryWithContentsOfFile:kDLPrefsPath];
+	if (!p) return;
+	if (p[@"Enabled"])        DLEnabled        = [p[@"Enabled"] boolValue];
+	if (p[@"LongPress"])      DLLongPress      = [p[@"LongPress"] boolValue];
+	if (p[@"ClockEnabled"])   DLClockEnabled   = [p[@"ClockEnabled"] boolValue];
+	if (p[@"ClockStyle"])     DLClockStyle     = [p[@"ClockStyle"] integerValue];
+	if (p[@"ClockSize"])      DLClockSize      = [p[@"ClockSize"] floatValue];
+	if (p[@"ClockOffset"])    DLClockOffset    = [p[@"ClockOffset"] floatValue];
+	if (p[@"WidgetsEnabled"]) DLWidgetsEnabled = [p[@"WidgetsEnabled"] boolValue];
+	if (p[@"WidgetBattery"])  DLWidgetBattery  = [p[@"WidgetBattery"] boolValue];
+	if (p[@"WidgetCalendar"]) DLWidgetCalendar = [p[@"WidgetCalendar"] boolValue];
+	if (p[@"WidgetsOffset"])  DLWidgetsOffset  = [p[@"WidgetsOffset"] floatValue];
+}
+
+// Сохраняем настройку в тот же домен, который читает панель в Настройках
+static void DLSavePref(NSString *key, id value) {
+	NSMutableDictionary *d = [NSMutableDictionary dictionaryWithContentsOfFile:kDLPrefsPath];
+	if (!d) d = [NSMutableDictionary dictionary];
+	d[key] = value;
+	[d writeToFile:kDLPrefsPath atomically:YES];
+	CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+		(__bridge CFStringRef)kDLNotify, NULL, NULL, YES);
+}
+
+static void DLPrefsCallback(CFNotificationCenterRef center, void *observer,
+		CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+	DLLoadPrefs();
+	dispatch_async(dispatch_get_main_queue(), ^{ DLRefreshAll(); });
+}
+
+// ============================ Хелперы ================================
+
+static const void *kDLGestureKey  = &kDLGestureKey;
+static const void *kDLOrigFontKey = &kDLOrigFontKey;
+static const void *kDLWidgetsKey  = &kDLWidgetsKey;
+
+static UIColor *DLColor(unsigned int hex) {
+	return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
+	                       green:((hex >> 8) & 0xFF) / 255.0
+	                        blue:(hex & 0xFF) / 255.0
+	                       alpha:1.0];
+}
+
+static UIColor *DLGray(CGFloat a) { return [UIColor colorWithWhite:1.0 alpha:a]; }
+
+// Градиентные обои «как в iOS 16»: два цвета + мягкое свечение сверху
+static UIImage *DLGradientImage(CGSize size, CGFloat scale, UIColor *a, UIColor *b) {
+	if (size.width < 1 || size.height < 1) return nil;
+	UIGraphicsBeginImageContextWithOptions(size, YES, scale);
+	CGContextRef ctx = UIGraphicsGetCurrentContext();
+	CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+
+	NSArray *colors = @[(id)a.CGColor, (id)b.CGColor];
+	CGGradientRef g = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)colors, NULL);
+	CGContextDrawLinearGradient(ctx, g, CGPointZero, CGPointMake(size.width, size.height), 0);
+	CGGradientRelease(g);
+
+	NSArray *glow = @[(id)[UIColor colorWithWhite:1.0 alpha:0.20].CGColor,
+	                  (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
+	CGGradientRef gg = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)glow, NULL);
+	CGPoint c = CGPointMake(size.width * 0.72, size.height * 0.18);
+	CGContextDrawRadialGradient(ctx, gg, c, 0, c, size.width * 0.95, 0);
+	CGGradientRelease(gg);
+
+	CGColorSpaceRelease(cs);
+	UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+	UIGraphicsEndImageContext();
+	return img;
+}
+
+static UIImage *DLThumbnail(UIImage *img, CGSize maxSize) {
+	if (!img) return nil;
+	CGFloat s = MIN(maxSize.width / img.size.width, maxSize.height / img.size.height);
+	if (s >= 1.0) return img;
+	CGSize n = CGSizeMake(MAX(1.0, floor(img.size.width * s)), MAX(1.0, floor(img.size.height * s)));
+	UIGraphicsBeginImageContextWithOptions(n, YES, 1.0);
+	[img drawInRect:CGRectMake(0, 0, n.width, n.height)];
+	UIImage *out = UIGraphicsGetImageFromCurrentImageContext();
+	UIGraphicsEndImageContext();
+	return out;
+}
+
+static UILabel *DLLabel(NSString *text, CGFloat size, UIColor *color, UIFontWeight weight) {
+	UILabel *l = [[UILabel alloc] init];
+	l.text = text;
+	l.font = [UIFont systemFontOfSize:size weight:weight];
+	l.textColor = color;
+	l.numberOfLines = 0;
+	return l;
+}
+
+static void DLAlert(UIViewController *vc, NSString *title, NSString *msg) {
+	UIAlertController *a = [UIAlertController alertControllerWithTitle:title
+		message:msg preferredStyle:UIAlertControllerStyleAlert];
+	[a addAction:[UIAlertAction actionWithTitle:@"Ок" style:UIAlertActionStyleDefault handler:nil]];
+	[vc presentViewController:a animated:YES completion:nil];
+}
+
+// ============================== Часы =================================
+
+static UIFont *DLClockFont(void) {
+	CGFloat size = MAX(24.0, DLClockSize);
+	NSString *name = nil;
+	switch (DLClockStyle) {
+		case 0: name = @"HelveticaNeue-UltraLight"; break;
+		case 1: name = @"AvenirNext-DemiBold";      break;
+		case 2: name = @"Georgia-Bold";             break;
+		case 3: name = @"Menlo-Regular";            break;
+		default: name = nil; break;
+	}
+	UIFont *f = name ? [UIFont fontWithName:name size:size] : nil;
+	if (!f) f = [UIFont systemFontOfSize:size weight:UIFontWeightLight];
+	return f;
+}
+
+static UILabel *DLLargestLabel(UIView *root, UILabel *best) {
+	for (UIView *v in root.subviews) {
+		if ([v isKindOfClass:[UILabel class]]) {
+			UILabel *l = (UILabel *)v;
+			if (!best || l.font.pointSize > best.font.pointSize) best = l;
+		}
+		best = DLLargestLabel(v, best);
+	}
+	return best;
+}
+
+static UILabel *DLTimeLabel(UIView *dateView) {
+	UILabel *l = nil;
+	@try { l = [dateView valueForKey:@"timeLabel"]; } @catch (__unused NSException *e) {}
+	if (![l isKindOfClass:[UILabel class]]) l = nil;
+	if (!l) l = DLLargestLabel(dateView, nil);
+	return l;
+}
+
+static BOOL gDLClockBusy = NO;
+
+static void DLApplyClockToDateView(UIView *dateView) {
+	if (!dateView || gDLClockBusy) return;
+	gDLClockBusy = YES;
+
+	UILabel *time = DLTimeLabel(dateView);
+	if (time) {
+		UIFont *orig = objc_getAssociatedObject(time, kDLOrigFontKey);
+		if (!orig) {
+			orig = time.font;
+			objc_setAssociatedObject(time, kDLOrigFontKey, orig, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		}
+		BOOL on = DLEnabled && DLClockEnabled;
+		UIFont *want = on ? DLClockFont() : orig;
+		if (want && (![time.font.fontName isEqualToString:want.fontName] ||
+				fabs(time.font.pointSize - want.pointSize) > 0.05)) {
+			time.font = want;
+		}
+		time.adjustsFontSizeToFitWidth = YES;
+		time.minimumScaleFactor = 0.35;
+		CGAffineTransform t = CGAffineTransformMakeTranslation(0, on ? DLClockOffset : 0.0);
+		if (!CGAffineTransformEqualToTransform(time.transform, t)) time.transform = t;
+	}
+
+	gDLClockBusy = NO;
+}
+
+// ======================= Виджеты под часами ==========================
+
+// Разрешение на календарь: без ключа в Info.plist SpringBoard iOS 12
+// requestAccess уронит процесс, поэтому только читаем, если уже разрешено.
+static BOOL DLCalendarAvailable(void) {
+	NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+	if (!info[@"NSCalendarsUsageDescription"] && !info[@"NSCalendarsFullAccessUsageDescription"]) return NO;
+	return [EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent] == EKAuthorizationStatusAuthorized;
+}
+
+@interface DLWidgetCard : UIView
+@property (nonatomic, strong) UILabel *iconLabel;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *valueLabel;
+- (instancetype)initWithIcon:(NSString *)icon title:(NSString *)title;
+- (void)setValue:(NSString *)value;
+@end
+
+@implementation DLWidgetCard
+
+- (instancetype)initWithIcon:(NSString *)icon title:(NSString *)title {
+	self = [super initWithFrame:CGRectZero];
+	if (self) {
+		self.layer.cornerRadius = 16.0;
+		self.clipsToBounds = YES;
+
+		UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:
+			[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+		blur.frame = self.bounds;
+		blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+		[self addSubview:blur];
+
+		_iconLabel = DLLabel(icon, 14.0, DLGray(0.9), UIFontWeightRegular);
+		[self addSubview:_iconLabel];
+
+		_titleLabel = DLLabel([title uppercaseString], 9.0, DLGray(0.55), UIFontWeightSemibold);
+		[self addSubview:_titleLabel];
+
+		_valueLabel = DLLabel(@"—", 16.0, [UIColor whiteColor], UIFontWeightSemibold);
+		_valueLabel.numberOfLines = 2;
+		_valueLabel.minimumScaleFactor = 0.7;
+		_valueLabel.adjustsFontSizeToFitWidth = YES;
+		[self addSubview:_valueLabel];
+	}
+	return self;
+}
+
+- (void)setValue:(NSString *)value {
+	_valueLabel.text = value ?: @"—";
+}
+
+- (void)layoutSubviews {
+	[super layoutSubviews];
+	CGFloat w = self.bounds.size.width;
+	_iconLabel.frame = CGRectMake(13.0, 12.0, 20.0, 18.0);
+	_titleLabel.frame = CGRectMake(36.0, 14.0, w - 48.0, 14.0);
+	_valueLabel.frame = CGRectMake(13.0, 36.0, w - 26.0, 30.0);
+}
+
+@end
+
+@interface DLWidgetsView : UIView
+- (void)refresh;
+@end
+
+@implementation DLWidgetsView {
+	DLWidgetCard *_batteryCard;
+	DLWidgetCard *_calendarCard;
+	EKEventStore *_store;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+	self = [super initWithFrame:frame];
+	if (self) {
+		self.userInteractionEnabled = NO;
+		_batteryCard  = [[DLWidgetCard alloc] initWithIcon:@"🔋" title:@"Батарея"];
+		_calendarCard = [[DLWidgetCard alloc] initWithIcon:@"📅" title:@"Календарь"];
+		[self addSubview:_batteryCard];
+		[self addSubview:_calendarCard];
+
+		[UIDevice currentDevice].batteryMonitoringEnabled = YES;
+		NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+		[nc addObserver:self selector:@selector(onNotify:)
+			name:UIDeviceBatteryLevelDidChangeNotification object:nil];
+		[nc addObserver:self selector:@selector(onNotify:)
+			name:UIDeviceBatteryStateDidChangeNotification object:nil];
+		[nc addObserver:self selector:@selector(onNotify:)
+			name:UIApplicationSignificantTimeChangeNotification object:nil];
+		[nc addObserver:self selector:@selector(onNotify:)
+			name:NSCalendarDayChangedNotification object:nil];
+
+		[self refresh];
+	}
+	return self;
+}
+
+- (void)dealloc {
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)onNotify:(NSNotification *)note {
+	[self refresh];
+}
+
+- (void)refreshBattery {
+	float level = [UIDevice currentDevice].batteryLevel;
+	UIDeviceBatteryState st = [UIDevice currentDevice].batteryState;
+	NSString *v;
+	if (level < 0) {
+		v = @"—";
+	} else {
+		v = [NSString stringWithFormat:@"%.0f%%", level * 100.0];
+	}
+	if (st == UIDeviceBatteryStateCharging || st == UIDeviceBatteryStateFull) {
+		v = [v stringByAppendingString:@" ⚡"];
+	}
+	[_batteryCard setValue:v];
+}
+
+- (void)refreshCalendar {
+	_batteryCard.hidden = !(DLWidgetBattery);
+	_calendarCard.hidden = !(DLWidgetCalendar);
+
+	if (!DLWidgetCalendar) return;
+
+	if (!DLCalendarAvailable()) {
+		NSDateFormatter *df = [[NSDateFormatter alloc] init];
+		df.locale = [NSLocale localeWithLocaleIdentifier:@"ru_RU"];
+		df.dateFormat = @"EEEE, d MMMM";
+		NSString *s = [df stringFromDate:[NSDate date]];
+		if (s.length > 0) {
+			s = [[s substringToIndex:1] uppercaseString] stringByAppendingString:[s substringFromIndex:1]];
+		}
+		[_calendarCard setValue:s];
+		return;
+	}
+
+	if (!_store) _store = [[EKEventStore alloc] init];
+	NSDate *now = [NSDate date];
+	NSDate *end = [now dateByAddingTimeInterval:60 * 60 * 36];
+	NSPredicate *p = [_store predicateForEventsWithStartDate:now endDate:end calendars:nil];
+	NSArray *events = [[_store eventsMatchingPredicate:p]
+		sortedArrayUsingComparator:^NSComparisonResult(EKEvent *a, EKEvent *b) {
+			return [a.startDate compare:b.startDate];
+		}];
+
+	EKEvent *next = nil;
+	for (EKEvent *e in events) {
+		if (e.isAllDay) continue;
+		if ([e.endDate timeIntervalSinceDate:now] <= 0) continue;
+		next = e;
+		break;
+	}
+
+	if (next) {
+		NSDateFormatter *df = [[NSDateFormatter alloc] init];
+		df.dateFormat = @"HH:mm";
+		NSString *title = next.title.length ? next.title : @"Событие";
+		[_calendarCard setValue:[NSString stringWithFormat:@"%@ · %@", [df stringFromDate:next.startDate], title]];
+	} else {
+		[_calendarCard setValue:@"Нет событий"];
+	}
+}
+
+- (void)refresh {
+	[self refreshBattery];
+	[self refreshCalendar];
+	[self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+	[super layoutSubviews];
+	CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+	CGFloat gap = 8.0;
+	BOOL b = DLWidgetBattery, c = DLWidgetCalendar;
+	_batteryCard.hidden = !b;
+	_calendarCard.hidden = !c;
+
+	if (b && c) {
+		CGFloat cw = (w - gap) / 2.0;
+		_batteryCard.frame  = CGRectMake(0, 0, cw, h);
+		_calendarCard.frame = CGRectMake(cw + gap, 0, cw, h);
+	} else if (b) {
+		_batteryCard.frame = CGRectMake(0, 0, w, h);
+	} else if (c) {
+		_calendarCard.frame = CGRectMake(0, 0, w, h);
+	}
+}
+
+@end
+
+@interface DLWidgetsController : NSObject
++ (instancetype)shared;
+- (void)layoutForDateView:(UIView *)dateView;
+- (void)removeForDateView:(UIView *)dateView;
+- (void)refreshAll;
+@end
+
+@implementation DLWidgetsController {
+	NSHashTable *_dateViews;
+}
+
++ (instancetype)shared {
+	static DLWidgetsController *c;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ c = [[DLWidgetsController alloc] init]; });
+	return c;
+}
+
+- (instancetype)init {
+	self = [super init];
+	if (self) _dateViews = [NSHashTable weakObjectsHashTable];
+	return self;
+}
+
+- (void)layoutForDateView:(UIView *)dateView {
+	if (!dateView) return;
+	[_dateViews addObject:dateView];
+
+	UIView *host = dateView.superview;
+	if (!host) return;
+
+	BOOL on = DLEnabled && DLWidgetsEnabled && (DLWidgetBattery || DLWidgetCalendar);
+	DLWidgetsView *wv = objc_getAssociatedObject(dateView, kDLWidgetsKey);
+
+	if (!on) {
+		if (wv) {
+			[wv removeFromSuperview];
+			objc_setAssociatedObject(dateView, kDLWidgetsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		}
+		return;
+	}
+
+	if (!wv) {
+		wv = [[DLWidgetsView alloc] initWithFrame:CGRectZero];
+		objc_setAssociatedObject(dateView, kDLWidgetsKey, wv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		[host addSubview:wv];
+	}
+
+	CGFloat hostW = CGRectGetWidth(host.bounds);
+	CGFloat width = MIN(hostW - 44.0, 348.0);
+	if (width < 120.0) width = MAX(120.0, hostW - 24.0);
+	CGRect f = CGRectMake((hostW - width) / 2.0,
+		CGRectGetMaxY(dateView.frame) + DLWidgetsOffset, width, 72.0);
+	if (!CGRectEqualToRect(wv.frame, f)) wv.frame = f;
+	if (wv.hidden) wv.hidden = NO;
+}
+
+- (void)removeForDateView:(UIView *)dateView {
+	if (!dateView) return;
+	DLWidgetsView *wv = objc_getAssociatedObject(dateView, kDLWidgetsKey);
+	if (wv) {
+		[wv removeFromSuperview];
+		objc_setAssociatedObject(dateView, kDLWidgetsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	}
+}
+
+- (void)walk:(UIView *)v {
+	Class dvc = NSClassFromString(@"SBFLockScreenDateView");
+	if (dvc && [v isKindOfClass:dvc]) {
+		DLApplyClockToDateView(v);
+		if (DLEnabled) {
+			[self layoutForDateView:v];
+			DLWidgetsView *wv = objc_getAssociatedObject(v, kDLWidgetsKey);
+			[wv refresh];
+		} else {
+			[self removeForDateView:v];
+		}
+	}
+	for (UIView *s in [v.subviews copy]) [self walk:s];
+}
+
+- (void)refreshAll {
+	for (UIWindow *w in [[UIApplication sharedApplication] windows]) [self walk:w];
+}
+
+@end
+
+static void DLRefreshAll(void) {
+	[[DLWidgetsController shared] refreshAll];
+}
+
+// ============================ Обои ===================================
+
+@interface NSObject (DLWallpaperPrivate)
+- (void)setWallpaperImage:(UIImage *)image forVariant:(long long)variant forLockScreen:(BOOL)lockScreen;
+- (void)setWallpaperImage:(UIImage *)image forVariant:(long long)variant forLockScreen:(BOOL)lockScreen options:(id)options;
+- (void)setWallpaperImage:(UIImage *)image forVariant:(long long)variant;
+- (void)setWallpaperImage:(UIImage *)image forVariant:(long long)variant options:(id)options;
+@end
+
+static BOOL DLApplyWallpaper(UIImage *image) {
+	if (!image) return NO;
+	Class WC = objc_getClass("SBWallpaperController");
+	if (!WC) return NO;
+	id wc = nil;
+	if ([WC respondsToSelector:@selector(sharedInstance)]) {
+		wc = [(id)WC sharedInstance];
+	}
+	if (!wc) return NO;
+
+	BOOL ok = NO;
+	@try {
+		if ([wc respondsToSelector:@selector(setWallpaperImage:forVariant:forLockScreen:)]) {
+			[wc setWallpaperImage:image forVariant:0 forLockScreen:YES];
+			ok = YES;
+		} else if ([wc respondsToSelector:@selector(setWallpaperImage:forVariant:forLockScreen:options:)]) {
+			[wc setWallpaperImage:image forVariant:0 forLockScreen:YES options:nil];
+			ok = YES;
+		} else if ([wc respondsToSelector:@selector(setWallpaperImage:forVariant:)]) {
+			[wc setWallpaperImage:image forVariant:0];
+			ok = YES;
+		} else if ([wc respondsToSelector:@selector(setWallpaperImage:forVariant:options:)]) {
+			[wc setWallpaperImage:image forVariant:0 options:nil];
+			ok = YES;
+		}
+	} @catch (NSException *e) {
+		NSLog(@"[dinalock] wallpaper failed: %@", e);
+		ok = NO;
+	}
+	return ok;
+}
+
+// Пресеты — обычные градиенты, рисуются на месте (без файлов и сети).
+static NSArray<NSDictionary *> *DLPresets(void) {
+	return @[
+		@{@"name": @"Ночь",    @"a": DLColor(0x0B1026), @"b": DLColor(0x2B5876)},
+		@{@"name": @"Закат",   @"a": DLColor(0xFF512F), @"b": DLColor(0xDD2476)},
+		@{@"name": @"Океан",   @"a": DLColor(0x2193B0), @"b": DLColor(0x6DD5ED)},
+		@{@"name": @"Лаванда", @"a": DLColor(0x654EA3), @"b": DLColor(0xEAAFC8)},
+		@{@"name": @"Мята",    @"a": DLColor(0x11998E), @"b": DLColor(0x38EF7D)},
+		@{@"name": @"Графит",  @"a": DLColor(0x232526), @"b": DLColor(0x414345)},
+		@{@"name": @"Роза",    @"a": DLColor(0xEE9CA7), @"b": DLColor(0xFFDDE1)},
+		@{@"name": @"Изумруд", @"a": DLColor(0x003973), @"b": DLColor(0xE5E5BE)},
+		@{@"name": @"Песок",   @"a": DLColor(0xF7971E), @"b": DLColor(0xFFD200)},
+		@{@"name": @"Космос",  @"a": DLColor(0x000000), @"b": DLColor(0x434343)},
+	];
+}
+
+// ===================== Окно-оверлей поверх локскрина =================
+
+@interface DLOverlay : NSObject
++ (instancetype)shared;
+- (void)open;
+- (void)close;
+- (BOOL)isOpen;
+@end
+
+@interface DLWallpaperGalleryController : UIViewController <UICollectionViewDataSource, UICollectionViewDelegate>
+@end
+
+@interface DLCustomizeController : UIViewController
+@end
+
+@interface DLOverlayWindow : UIWindow
+@end
+
+@implementation DLOverlayWindow
+// Не перехватываем клавиатуру/статус-бар у системных окон
+- (BOOL)_canBecomeKeyWindow { return NO; }
+@end
+
+@implementation DLOverlay {
+	UIWindow *_window;
+	DLWallpaperGalleryController *_gallery;
+}
+
++ (instancetype)shared {
+	static DLOverlay *o;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ o = [[DLOverlay alloc] init]; });
+	return o;
+}
+
+- (BOOL)isOpen { return _window != nil; }
+
+- (void)open {
+	if (_window) return;
+	if (!DLEnabled) return;
+
+	_gallery = [[DLWallpaperGalleryController alloc] init];
+	UIWindow *w = [[DLOverlayWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+	w.rootViewController = _gallery;
+	w.windowLevel = UIWindowLevelAlert + 10;
+	w.backgroundColor = [UIColor blackColor];
+	w.hidden = NO;
+	_window = w;
+
+	// Появление «как в iOS 16»: лёгкий зум + затухание
+	_gallery.view.alpha = 0.0;
+	_gallery.view.transform = CGAffineTransformMakeScale(0.96, 0.96);
+	[UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionCurveEaseOut
+		animations:^{
+			self->_gallery.view.alpha = 1.0;
+			self->_gallery.view.transform = CGAffineTransformIdentity;
+		} completion:nil];
+}
+
+- (void)close {
+	UIWindow *w = _window;
+	if (!w) return;
+	_window = nil;
+	_gallery = nil;
+
+	[UIView animateWithDuration:0.18 animations:^{
+		w.alpha = 0.0;
+		w.rootViewController.view.transform = CGAffineTransformMakeScale(1.03, 1.03);
+	} completion:^(BOOL finished) {
+		w.hidden = YES;
+		w.rootViewController = nil;
+	}];
+}
+
+@end
+
+// ========================== Ячейка галереи ===========================
+
+@interface DLWallpaperCell : UICollectionViewCell
+@property (nonatomic, strong) UIImageView *thumb;
+@property (nonatomic, strong) UILabel *caption;
+- (void)setPicked:(BOOL)picked;
+@end
+
+@implementation DLWallpaperCell
+
+- (instancetype)initWithFrame:(CGRect)frame {
+	self = [super initWithFrame:frame];
+	if (self) {
+		_thumb = [[UIImageView alloc] init];
+		_thumb.contentMode = UIViewContentModeScaleAspectFill;
+		_thumb.clipsToBounds = YES;
+		_thumb.layer.cornerRadius = 14.0;
+		_thumb.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.07];
+		[self.contentView addSubview:_thumb];
+
+		_caption = DLLabel(@"", 11.0, DLGray(0.65), UIFontWeightMedium);
+		_caption.textAlignment = NSTextAlignmentCenter;
+		_caption.numberOfLines = 1;
+		[self.contentView addSubview:_caption];
+	}
+	return self;
+}
+
+- (void)layoutSubviews {
+	[super layoutSubviews];
+	CGFloat w = self.contentView.bounds.size.width;
+	CGFloat h = self.contentView.bounds.size.height;
+	_thumb.frame = CGRectMake(0, 0, w, MAX(1.0, h - 20.0));
+	_caption.frame = CGRectMake(0, h - 16.0, w, 14.0);
+}
+
+- (void)setPicked:(BOOL)picked {
+	self.thumb.layer.borderWidth = picked ? 3.0 : 0.0;
+	self.thumb.layer.borderColor = [UIColor whiteColor].CGColor;
+}
+
+- (void)prepareForReuse {
+	[super prepareForReuse];
+	self.thumb.image = nil;
+	self.caption.text = @"";
+	[self setPicked:NO];
+}
+
+@end
+
+// ========================= Галерея обоев =============================
+
+@implementation DLWallpaperGalleryController {
+	NSMutableArray<NSMutableDictionary *> *_items;
+	NSCache *_cache;
+	UICollectionView *_cv;
+	UICollectionViewFlowLayout *_flow;
+	UIView *_header;
+	UILabel *_title;
+	UIButton *_closeBtn;
+	UIView *_bottom;
+	UIButton *_customizeBtn;
+	UIButton *_applyBtn;
+	NSInteger _selected;
+	BOOL _loadingPhotos;
+}
+
+- (instancetype)init {
+	self = [super init];
+	if (self) {
+		_items = [NSMutableArray array];
+		_cache = [[NSCache alloc] init];
+		_cache.countLimit = 80;
+		for (NSDictionary *d in DLPresets()) {
+			[_items addObject:[@{@"name": d[@"name"], @"a": d[@"a"], @"b": d[@"b"]} mutableCopy]];
+		}
+		_selected = 0;
+	}
+	return self;
+}
+
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.view.backgroundColor = [UIColor blackColor];
+
+	_header = [[UIView alloc] init];
+	[self.view addSubview:_header];
+
+	_title = DLLabel(@"Обои", 22.0, [UIColor whiteColor], UIFontWeightBold);
+	[_header addSubview:_title];
+
+	_closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+	[_closeBtn setTitle:@"✕" forState:UIControlStateNormal];
+	_closeBtn.titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
+	[_closeBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+	_closeBtn.backgroundColor = DLGray(0.14);
+	_closeBtn.layer.cornerRadius = 18.0;
+	[_closeBtn addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+	[_header addSubview:_closeBtn];
+
+	_flow = [[UICollectionViewFlowLayout alloc] init];
+	_flow.minimumLineSpacing = 12.0;
+	_flow.minimumInteritemSpacing = 12.0;
+	_flow.sectionInset = UIEdgeInsetsMake(8, 20, 24, 20);
+
+	_cv = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:_flow];
+	_cv.backgroundColor = [UIColor clearColor];
+	_cv.showsVerticalScrollIndicator = NO;
+	_cv.dataSource = self;
+	_cv.delegate = self;
+	[_cv registerClass:[DLWallpaperCell class] forCellWithReuseIdentifier:@"wp"];
+	[self.view addSubview:_cv];
+
+	_bottom = [[UIView alloc] init];
+	[self.view addSubview:_bottom];
+
+	_customizeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+	[_customizeBtn setTitle:@"Настроить" forState:UIControlStateNormal];
+	[_customizeBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+	_customizeBtn.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+	_customizeBtn.backgroundColor = DLGray(0.16);
+	_customizeBtn.layer.cornerRadius = 24.0;
+	[_customizeBtn addTarget:self action:@selector(customizeTapped) forControlEvents:UIControlEventTouchUpInside];
+	[_bottom addSubview:_customizeBtn];
+
+	_applyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+	[_applyBtn setTitle:@"Установить" forState:UIControlStateNormal];
+	[_applyBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
+	_applyBtn.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+	_applyBtn.backgroundColor = [UIColor whiteColor];
+	_applyBtn.layer.cornerRadius = 24.0;
+	[_applyBtn addTarget:self action:@selector(applyTapped) forControlEvents:UIControlEventTouchUpInside];
+	[_bottom addSubview:_applyBtn];
+
+	[self loadPhotos];
+}
+
+- (void)viewDidLayoutSubviews {
+	[super viewDidLayoutSubviews];
+	CGFloat W = self.view.bounds.size.width;
+	CGFloat H = self.view.bounds.size.height;
+	UIEdgeInsets safe = UIEdgeInsetsZero;
+	if (@available(iOS 11.0, *)) safe = self.view.safeAreaInsets;
+
+	CGFloat headerH = safe.top + 56.0;
+	_header.frame = CGRectMake(0, 0, W, headerH);
+	_title.frame = CGRectMake(20.0, safe.top + 10.0, W - 90.0, 34.0);
+	_closeBtn.frame = CGRectMake(W - 20.0 - 36.0, safe.top + 11.0, 36.0, 36.0);
+
+	CGFloat btnH = 48.0;
+	CGFloat bottomH = btnH + 24.0 + safe.bottom;
+	_bottom.frame = CGRectMake(0, H - bottomH, W, bottomH);
+
+	CGFloat leftW = floor((W - 40.0 - 10.0) * 0.42);
+	_customizeBtn.frame = CGRectMake(20.0, 12.0, leftW, btnH);
+	_applyBtn.frame = CGRectMake(20.0 + leftW + 10.0, 12.0, W - 40.0 - leftW - 10.0, btnH);
+
+	CGFloat top = CGRectGetMaxY(_header.frame);
+	_cv.frame = CGRectMake(0, top, W, CGRectGetMinY(_bottom.frame) - top);
+	CGFloat itemW = floor((W - 40.0 - 12.0) / 2.0);
+	CGSize itemSize = CGSizeMake(itemW, floor(itemW * 1.62) + 20.0);
+	if (!CGSizeEqualToSize(_flow.itemSize, itemSize)) {
+		_flow.itemSize = itemSize;
+		[_flow invalidateLayout];
+	}
+}
+
+// ---------- данные ----------
+
+- (void)loadPhotos {
+	if (_loadingPhotos) return;
+	_loadingPhotos = YES;
+
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		NSMutableArray<NSDictionary *> *found = [NSMutableArray array];
+		NSFileManager *fm = [NSFileManager defaultManager];
+		NSString *root = @"/var/mobile/Media/DCIM";
+		NSDirectoryEnumerator *en = [fm enumeratorAtPath:root];
+		for (NSString *rel in en) {
+			NSString *ext = [[rel pathExtension] lowercaseString];
+			if (!([ext isEqualToString:@"jpg"] || [ext isEqualToString:@"jpeg"] ||
+				  [ext isEqualToString:@"png"]  || [ext isEqualToString:@"heic"])) continue;
+			NSString *full = [root stringByAppendingPathComponent:rel];
+			NSDictionary *attrs = [fm attributesOfItemAtPath:full error:nil];
+			NSDate *m = attrs[NSFileModificationDate];
+			[found addObject:@{@"path": full, @"date": m ?: [NSDate distantPast]}];
+			if (found.count > 500) break;
+		}
+		[found sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+			return [b[@"date"] compare:a[@"date"]];
+		}];
+		NSArray *top = found.count > 40 ? [found subarrayWithRange:NSMakeRange(0, 40)] : found;
+
+		dispatch_async(dispatch_get_main_queue(), ^{
+			NSUInteger base = self->_items.count;
+			for (NSDictionary *d in top) {
+				NSString *name = [[d[@"path"] lastPathComponent] stringByDeletingPathExtension];
+				[self->_items addObject:[@{@"name": name ?: @"Фото", @"path": d[@"path"]} mutableCopy]];
+			}
+			if (self->_items.count > base) {
+				[self->_cv reloadData];
+			}
+		});
+	});
+}
+
+- (void)reloadItem:(NSMutableDictionary *)item {
+	NSUInteger idx = [self->_items indexOfObjectIdenticalTo:item];
+	if (idx == NSNotFound) return;
+	[self->_cv reloadItemsAtIndexPaths:@[[NSIndexPath indexPathForItem:idx inSection:0]]];
+}
+
+- (UIImage *)thumbForItem:(NSMutableDictionary *)item {
+	UIImage *thumb = item[@"thumb"];
+	if (thumb) return thumb;
+
+	if (item[@"a"] && item[@"b"]) {
+		thumb = DLGradientImage(CGSizeMake(220, 360), 1.0, item[@"a"], item[@"b"]);
+		if (thumb) item[@"thumb"] = thumb;
+		return thumb;
+	}
+
+	NSString *path = item[@"path"];
+	if (!path) return nil;
+	thumb = [_cache objectForKey:path];
+	if (thumb) return thumb;
+	if (item[@"loading"]) return nil;
+
+	item[@"loading"] = @YES;
+	__weak typeof(self) weakSelf = self;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		UIImage *full = [UIImage imageWithContentsOfFile:path];
+		UIImage *t = DLThumbnail(full, CGSizeMake(320, 540));
+		dispatch_async(dispatch_get_main_queue(), ^{
+			__strong typeof(weakSelf) strongSelf = weakSelf;
+			if (!strongSelf) return;
+			[item removeObjectForKey:@"loading"];
+			if (t) {
+				[strongSelf->_cache setObject:t forKey:path];
+				item[@"thumb"] = t;
+			}
+			[strongSelf reloadItem:item];
+		});
+	});
+	return nil;
+}
+
+// ---------- коллекция ----------
+
+- (NSInteger)collectionView:(UICollectionView *)cv numberOfItemsInSection:(NSInteger)section {
+	return _items.count;
+}
+
+- (UICollectionViewCell *)collectionView:(UICollectionView *)cv cellForItemAtIndexPath:(NSIndexPath *)ip {
+	DLWallpaperCell *cell = [cv dequeueReusableCellWithReuseIdentifier:@"wp" forIndexPath:ip];
+	NSMutableDictionary *item = _items[ip.item];
+	cell.caption.text = item[@"name"] ?: @"";
+	UIImage *img = [self thumbForItem:item];
+	cell.thumb.image = img;
+	[cell setPicked:(ip.item == _selected)];
+	return cell;
+}
+
+- (void)collectionView:(UICollectionView *)cv didSelectItemAtIndexPath:(NSIndexPath *)ip {
+	NSInteger old = _selected;
+	_selected = ip.item;
+	NSMutableArray *paths = [NSMutableArray array];
+	if (old >= 0 && old < (NSInteger)_items.count) [paths addObject:[NSIndexPath indexPathForItem:old inSection:0]];
+	[paths addObject:ip];
+	[cv reloadItemsAtIndexPaths:paths];
+}
+
+// ---------- действия ----------
+
+- (void)closeTapped {
+	[[DLOverlay shared] close];
+}
+
+- (void)applyTapped {
+	if (_selected < 0 || _selected >= (NSInteger)_items.count) return;
+	NSDictionary *item = _items[_selected];
+
+	UIImage *img = nil;
+	if (item[@"a"] && item[@"b"]) {
+		CGSize size = [UIScreen mainScreen].bounds.size;
+		img = DLGradientImage(size, [UIScreen mainScreen].scale, item[@"a"], item[@"b"]);
+	} else if (item[@"path"]) {
+		img = [UIImage imageWithContentsOfFile:item[@"path"]];
+	}
+
+	if (!img) {
+		DLAlert(self, @"Не получилось", @"Картинка не загрузилась. Попробуй выбрать другую.");
+		return;
+	}
+
+	BOOL ok = DLApplyWallpaper(img);
+	if (ok) {
+		[[DLOverlay shared] close];
+	} else {
+		DLAlert(self, @"Не удалось применить",
+			@"Эта версия iOS не отдала обои через SBWallpaperController. Выбери фото и установи его вручную через Настройки → Обои.");
+	}
+}
+
+- (void)customizeTapped {
+	DLCustomizeController *vc = [[DLCustomizeController alloc] init];
+	vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
+	[self presentViewController:vc animated:YES completion:nil];
+}
+
+@end
+
+// ===================== Панель настройки часов ========================
+
+@implementation DLCustomizeController {
+	UIScrollView *_scroll;
+	UIView *_content;
+	UILabel *_preview;
+	UISegmentedControl *_styleSeg;
+	UISwitch *_clockSwitch, *_widgetsSwitch, *_batterySwitch, *_calendarSwitch;
+	UISlider *_sizeSlider, *_offsetSlider, *_wOffsetSlider;
+	UILabel *_sizeValue, *_offsetValue, *_wOffsetValue;
+}
+
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.view.backgroundColor = DLColor(0x0B0B10);
+
+	UIView *header = [[UIView alloc] init];
+	header.frame = CGRectMake(0, 0, [UIScreen mainScreen].bounds.size.width, 78.0);
+	[self.view addSubview:header];
+
+	UILabel *title = DLLabel(@"Настроить", 20.0, [UIColor whiteColor], UIFontWeightBold);
+	title.frame = CGRectMake(20.0, 34.0, 220.0, 30.0);
+	[header addSubview:title];
+
+	UIButton *done = [UIButton buttonWithType:UIButtonTypeSystem];
+	[done setTitle:@"Готово" forState:UIControlStateNormal];
+	[done setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+	done.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+	done.backgroundColor = DLGray(0.16);
+	done.layer.cornerRadius = 17.0;
+	done.frame = CGRectMake([UIScreen mainScreen].bounds.size.width - 20.0 - 96.0, 32.0, 96.0, 34.0);
+	[done addTarget:self action:@selector(doneTapped) forControlEvents:UIControlEventTouchUpInside];
+	[header addSubview:done];
+
+	_scroll = [[UIScrollView alloc] init];
+	_scroll.alwaysBounceVertical = YES;
+	_scroll.showsVerticalScrollIndicator = NO;
+	[self.view addSubview:_scroll];
+
+	_content = [[UIView alloc] init];
+	[_scroll addSubview:_content];
+
+	[self buildContent];
+}
+
+- (void)viewDidLayoutSubviews {
+	[super viewDidLayoutSubviews];
+	_scroll.frame = CGRectMake(0, 78.0, self.view.bounds.size.width,
+		self.view.bounds.size.height - 78.0);
+}
+
+- (void)buildContent {
+	CGFloat W = [UIScreen mainScreen].bounds.size.width;
+	CGFloat CW = W - 40.0;
+	CGFloat y = 12.0;
+
+	_content.frame = CGRectMake(0, 0, W, 100.0);
+
+	// ---------- превью ----------
+	UILabel *prevSection = DLLabel(@"ПРЕВЬЮ", 11.0, DLGray(0.45), UIFontWeightSemibold);
+	prevSection.frame = CGRectMake(20.0, y, CW, 14.0);
+	[_content addSubview:prevSection];
+	y += 24.0;
+
+	UIView *previewBox = [[UIView alloc] initWithFrame:CGRectMake(20.0, y, CW, 96.0)];
+	previewBox.backgroundColor = DLGray(0.06);
+	previewBox.layer.cornerRadius = 18.0;
+	previewBox.clipsToBounds = YES;
+	[_content addSubview:previewBox];
+
+	NSDateFormatter *tf = [[NSDateFormatter alloc] init];
+	tf.dateFormat = @"HH:mm";
+	_preview = DLLabel([tf stringFromDate:[NSDate date]], 44.0, [UIColor whiteColor], UIFontWeightBold);
+	_preview.font = DLClockFont();
+	_preview.textAlignment = NSTextAlignmentCenter;
+	_preview.frame = previewBox.bounds;
+	_preview.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	[previewBox addSubview:_preview];
+	y += 108.0;
+
+	// ---------- часы ----------
+	UILabel *clockSection = DLLabel(@"ЧАСЫ", 11.0, DLGray(0.45), UIFontWeightSemibold);
+	clockSection.frame = CGRectMake(20.0, y, CW, 14.0);
+	[_content addSubview:clockSection];
+	y += 26.0;
+
+	_clockSwitch = [[UISwitch alloc] init];
+	_clockSwitch.on = DLClockEnabled;
+	[_clockSwitch addTarget:self action:@selector(clockToggled) forControlEvents:UIControlEventValueChanged];
+	[self addSwitchRow:@"Свой вид часов" control:_clockSwitch y:&y CW:CW];
+
+	_styleSeg = [[UISegmentedControl alloc] initWithItems:@[@"Тонкие", @"Жирные", @"Сериф", @"Моно"]];
+	_styleSeg.selectedSegmentIndex = MIN(MAX(DLClockStyle, 0), 3);
+	_styleSeg.tintColor = [UIColor whiteColor];
+	_styleSeg.frame = CGRectMake(20.0, y, CW, 34.0);
+	[_styleSeg addTarget:self action:@selector(styleChanged) forControlEvents:UIControlEventValueChanged];
+	[_content addSubview:_styleSeg];
+	y += 46.0;
+
+	_sizeSlider = [[UISlider alloc] init];
+	_sizeSlider.minimumValue = 48.0;
+	_sizeSlider.maximumValue = 130.0;
+	_sizeSlider.value = DLClockSize;
+	[_sizeSlider addTarget:self action:@selector(sizeChanged) forControlEvents:UIControlEventValueChanged];
+	[_sizeSlider addTarget:self action:@selector(sizeCommitted)
+		forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+	_sizeValue = DLLabel([NSString stringWithFormat:@"%.0f", DLClockSize], 14.0, DLGray(0.6), UIFontWeightMedium);
+	[self addSliderBlock:@"Размер" slider:_sizeSlider value:_sizeValue y:&y CW:CW];
+
+	_offsetSlider = [[UISlider alloc] init];
+	_offsetSlider.minimumValue = -40.0;
+	_offsetSlider.maximumValue = 40.0;
+	_offsetSlider.value = DLClockOffset;
+	[_offsetSlider addTarget:self action:@selector(offsetChanged) forControlEvents:UIControlEventValueChanged];
+	[_offsetSlider addTarget:self action:@selector(offsetCommitted)
+		forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+	_offsetValue = DLLabel([NSString stringWithFormat:@"%.0f", DLClockOffset], 14.0, DLGray(0.6), UIFontWeightMedium);
+	[self addSliderBlock:@"Сдвиг по вертикали" slider:_offsetSlider value:_offsetValue y:&y CW:CW];
+
+	// ---------- виджеты ----------
+	y += 8.0;
+	UILabel *widgetsSection = DLLabel(@"ВИДЖЕТЫ", 11.0, DLGray(0.45), UIFontWeightSemibold);
+	widgetsSection.frame = CGRectMake(20.0, y, CW, 14.0);
+	[_content addSubview:widgetsSection];
+	y += 26.0;
+
+	_widgetsSwitch = [[UISwitch alloc] init];
+	_widgetsSwitch.on = DLWidgetsEnabled;
+	[_widgetsSwitch addTarget:self action:@selector(widgetsToggled) forControlEvents:UIControlEventValueChanged];
+	[self addSwitchRow:@"Показывать виджеты" control:_widgetsSwitch y:&y CW:CW];
+
+	_batterySwitch = [[UISwitch alloc] init];
+	_batterySwitch.on = DLWidgetBattery;
+	[_batterySwitch addTarget:self action:@selector(batteryToggled) forControlEvents:UIControlEventValueChanged];
+	[self addSwitchRow:@"Батарея" control:_batterySwitch y:&y CW:CW];
+
+	_calendarSwitch = [[UISwitch alloc] init];
+	_calendarSwitch.on = DLWidgetCalendar;
+	[_calendarSwitch addTarget:self action:@selector(calendarToggled) forControlEvents:UIControlEventValueChanged];
+	[self addSwitchRow:@"Календарь" control:_calendarSwitch y:&y CW:CW];
+
+	_wOffsetSlider = [[UISlider alloc] init];
+	_wOffsetSlider.minimumValue = 0.0;
+	_wOffsetSlider.maximumValue = 120.0;
+	_wOffsetSlider.value = DLWidgetsOffset;
+	[_wOffsetSlider addTarget:self action:@selector(wOffsetChanged) forControlEvents:UIControlEventValueChanged];
+	[_wOffsetSlider addTarget:self action:@selector(wOffsetCommitted)
+		forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+	_wOffsetValue = DLLabel([NSString stringWithFormat:@"%.0f", DLWidgetsOffset], 14.0, DLGray(0.6), UIFontWeightMedium);
+	[self addSliderBlock:@"Отступ от часов" slider:_wOffsetSlider value:_wOffsetValue y:&y CW:CW];
+
+	UILabel *foot = DLLabel(@"Изменения применяются сразу. Если часы выглядят крупнее, чем нужно, — уменьши размер или сдвинь их вверх.",
+		12.0, DLGray(0.4), UIFontWeightRegular);
+	CGSize fs = [foot sizeThatFits:CGSizeMake(CW, CGFLOAT_MAX)];
+	foot.frame = CGRectMake(20.0, y, CW, fs.height);
+	[_content addSubview:foot];
+	y += fs.height + 30.0;
+
+	_content.frame = CGRectMake(0, 0, W, y);
+	_scroll.contentSize = CGSizeMake(W, y);
+}
+
+- (void)addSwitchRow:(NSString *)title control:(UIView *)control y:(CGFloat *)y CW:(CGFloat)CW {
+	UILabel *l = DLLabel(title, 15.0, [UIColor whiteColor], UIFontWeightRegular);
+	l.frame = CGRectMake(20.0, *y, CW - 70.0, 44.0);
+	[_content addSubview:l];
+
+	[control sizeToFit];
+	CGRect b = control.bounds;
+	control.frame = CGRectMake(20.0 + CW - b.size.width, *y + (44.0 - b.size.height) / 2.0,
+		b.size.width, b.size.height);
+	[_content addSubview:control];
+	*y += 46.0;
+}
+
+- (void)addSliderBlock:(NSString *)title slider:(UISlider *)slider value:(UILabel *)value
+	y:(CGFloat *)y CW:(CGFloat)CW {
+	UILabel *l = DLLabel(title, 15.0, [UIColor whiteColor], UIFontWeightRegular);
+	l.frame = CGRectMake(20.0, *y, CW - 80.0, 20.0);
+	[_content addSubview:l];
+
+	value.textAlignment = NSTextAlignmentRight;
+	value.frame = CGRectMake(20.0 + CW - 70.0, *y, 70.0, 20.0);
+	[_content addSubview:value];
+
+	slider.frame = CGRectMake(20.0, *y + 22.0, CW, 30.0);
+	[_content addSubview:slider];
+	*y += 64.0;
+}
+
+// ---------- действия ----------
+
+- (void)refreshPreview {
+	_preview.font = DLClockFont();
+	_preview.alpha = DLClockEnabled ? 1.0 : 0.35;
+}
+
+- (void)live {
+	DLRefreshAll();
+}
+
+- (void)clockToggled {
+	DLClockEnabled = _clockSwitch.isOn;
+	DLSavePref(@"ClockEnabled", @(DLClockEnabled));
+	[self refreshPreview];
+	[self live];
+}
+
+- (void)styleChanged {
+	DLClockStyle = _styleSeg.selectedSegmentIndex;
+	DLSavePref(@"ClockStyle", @(DLClockStyle));
+	[self refreshPreview];
+	[self live];
+}
+
+- (void)sizeChanged {
+	DLClockSize = _sizeSlider.value;
+	_sizeValue.text = [NSString stringWithFormat:@"%.0f", DLClockSize];
+	[self refreshPreview];
+	[self live];
+}
+
+- (void)sizeCommitted {
+	DLSavePref(@"ClockSize", @(DLClockSize));
+}
+
+- (void)offsetChanged {
+	DLClockOffset = _offsetSlider.value;
+	_offsetValue.text = [NSString stringWithFormat:@"%.0f", DLClockOffset];
+	[self live];
+}
+
+- (void)offsetCommitted {
+	DLSavePref(@"ClockOffset", @(DLClockOffset));
+}
+
+- (void)widgetsToggled {
+	DLWidgetsEnabled = _widgetsSwitch.isOn;
+	DLSavePref(@"WidgetsEnabled", @(DLWidgetsEnabled));
+	[self live];
+}
+
+- (void)batteryToggled {
+	DLWidgetBattery = _batterySwitch.isOn;
+	DLSavePref(@"WidgetBattery", @(DLWidgetBattery));
+	[self live];
+}
+
+- (void)calendarToggled {
+	DLWidgetCalendar = _calendarSwitch.isOn;
+	DLSavePref(@"WidgetCalendar", @(DLWidgetCalendar));
+	[self live];
+}
+
+- (void)wOffsetChanged {
+	DLWidgetsOffset = _wOffsetSlider.value;
+	_wOffsetValue.text = [NSString stringWithFormat:@"%.0f", DLWidgetsOffset];
+	[self live];
+}
+
+- (void)wOffsetCommitted {
+	DLSavePref(@"WidgetsOffset", @(DLWidgetsOffset));
+}
+
+- (void)doneTapped {
+	[self dismissViewControllerAnimated:YES completion:nil];
+}
+
+@end
+
+// ========================= Жест на локскрине =========================
+
+@interface DLGesture : NSObject <UIGestureRecognizerDelegate>
++ (instancetype)shared;
+- (void)attach:(UIView *)view;
+@end
+
+@implementation DLGesture
+
++ (instancetype)shared {
+	static DLGesture *g;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ g = [[DLGesture alloc] init]; });
+	return g;
+}
+
+- (void)attach:(UIView *)view {
+	if (!view) return;
+	if (objc_getAssociatedObject(view, kDLGestureKey)) return;
+	objc_setAssociatedObject(view, kDLGestureKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+	UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
+		initWithTarget:self action:@selector(onLongPress:)];
+	lp.minimumPressDuration = 0.5;
+	lp.allowableMovement = 40.0;
+	lp.cancelsTouchesInView = NO;
+	lp.delaysTouchesEnded = NO;
+	lp.delegate = self;
+	[view addGestureRecognizer:lp];
+
+	// запасной вариант: свайп двумя пальцами вниз
+	UISwipeGestureRecognizer *sw = [[UISwipeGestureRecognizer alloc]
+		initWithTarget:self action:@selector(onSwipe:)];
+	sw.direction = UISwipeGestureRecognizerDirectionDown;
+	sw.numberOfTouchesRequired = 2;
+	sw.delegate = self;
+	[view addGestureRecognizer:sw];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
+		shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+	return YES;
+}
+
+- (void)onLongPress:(UILongPressGestureRecognizer *)g {
+	if (g.state != UIGestureRecognizerStateBegan) return;
+	[self trigger];
+}
+
+- (void)onSwipe:(UISwipeGestureRecognizer *)g {
+	[self trigger];
+}
+
+- (void)trigger {
+	if (!DLEnabled || !DLLongPress) return;
+	if ([[DLOverlay shared] isOpen]) return;
+
+	UIImpactFeedbackGenerator *h =
+		[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+	[h impactOccurred];
+
+	[[DLOverlay shared] open];
+}
+
+@end
+
+// ============================== Хуки =================================
+
+%hook SBFLockScreenDateView
+
+- (void)layoutSubviews {
+	%orig;
+	DLApplyClockToDateView(self);
+	[[DLWidgetsController shared] layoutForDateView:self];
+}
+
+%end
+
+%hook SBFLockScreenDateViewController
+
+- (void)viewDidLayoutSubviews {
+	%orig;
+	Class dvc = NSClassFromString(@"SBFLockScreenDateView");
+	for (UIView *v in self.view.subviews) {
+		if ([v isKindOfClass:dvc]) {
+			DLApplyClockToDateView(v);
+			[[DLWidgetsController shared] layoutForDateView:v];
+		}
+	}
+}
+
+%end
+
+%hook SBLockScreenViewController
+
+- (void)viewWillAppear:(BOOL)animated {
+	%orig;
+	[[DLGesture shared] attach:self.view];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+	%orig;
+	[[DLGesture shared] attach:self.view];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+	%orig;
+	[[DLOverlay shared] close];
+}
+
+%end
+
+%hook SBLockScreenViewControllerBase
+
+- (void)viewDidAppear:(BOOL)animated {
+	%orig;
+	[[DLGesture shared] attach:self.view];
+}
+
+%end
+
+%ctor {
+	DLLoadPrefs();
+	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
+		(CFNotificationCallback)DLPrefsCallback, (__bridge CFStringRef)kDLNotify, NULL,
+		CFNotificationSuspensionBehaviorDeliverImmediately);
+}
