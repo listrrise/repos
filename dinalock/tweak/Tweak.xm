@@ -28,7 +28,16 @@ static BOOL      DLWidgetBattery  = YES;
 static BOOL      DLWidgetCalendar = YES;
 static CGFloat   DLWidgetsOffset  = 6.0;
 
+// Выбранные обои: либо индекс пресета, либо путь к фото.
+static NSInteger  DLWallpaperPreset = -1;
+static NSString  *DLWallpaperPath   = nil;
+
+// Ссылка на вью локскрина, чтобы менять обои без обхода всего дерева.
+static __weak UIView *gDLLockScreenView = nil;
+
 static void DLRefreshAll(void);
+static void DLApplyWallpaperToView(UIView *view);
+static void DLRefreshWallpaper(void);
 
 static void DLLoadPrefs(void) {
 	NSDictionary *p = [NSDictionary dictionaryWithContentsOfFile:kDLPrefsPath];
@@ -43,6 +52,8 @@ static void DLLoadPrefs(void) {
 	if (p[@"WidgetBattery"])  DLWidgetBattery  = [p[@"WidgetBattery"] boolValue];
 	if (p[@"WidgetCalendar"]) DLWidgetCalendar = [p[@"WidgetCalendar"] boolValue];
 	if (p[@"WidgetsOffset"])  DLWidgetsOffset  = [p[@"WidgetsOffset"] floatValue];
+	if (p[@"WallpaperPreset"]) DLWallpaperPreset = [p[@"WallpaperPreset"] integerValue];
+	DLWallpaperPath = p[@"WallpaperPath"];
 }
 
 // Сохраняем настройку в тот же домен, который читает панель в Настройках
@@ -66,6 +77,7 @@ static void DLPrefsCallback(CFNotificationCenterRef center, void *observer,
 static const void *kDLGestureKey  = &kDLGestureKey;
 static const void *kDLOrigFontKey = &kDLOrigFontKey;
 static const void *kDLWidgetsKey  = &kDLWidgetsKey;
+static const void *kDLWallpaperViewKey = &kDLWallpaperViewKey;
 
 static UIColor *DLColor(unsigned int hex) {
 	return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
@@ -108,6 +120,20 @@ static UIImage *DLThumbnail(UIImage *img, CGSize maxSize) {
 	CGSize n = CGSizeMake(MAX(1.0, floor(img.size.width * s)), MAX(1.0, floor(img.size.height * s)));
 	UIGraphicsBeginImageContextWithOptions(n, YES, 1.0);
 	[img drawInRect:CGRectMake(0, 0, n.width, n.height)];
+	UIImage *out = UIGraphicsGetImageFromCurrentImageContext();
+	UIGraphicsEndImageContext();
+	return out;
+}
+
+// Заполняет size с сохранением пропорций (обрезая лишнее) — для обоев.
+static UIImage *DLScaleImageToFill(UIImage *img, CGSize size, CGFloat scale) {
+	if (!img || size.width < 1 || size.height < 1 || img.size.width < 1 || img.size.height < 1) return nil;
+	UIGraphicsBeginImageContextWithOptions(size, YES, scale);
+	CGFloat s = MAX(size.width / img.size.width, size.height / img.size.height);
+	CGSize d = CGSizeMake(img.size.width * s, img.size.height * s);
+	[img drawInRect:CGRectMake((size.width - d.width) / 2.0,
+	                           (size.height - d.height) / 2.0,
+	                           d.width, d.height)];
 	UIImage *out = UIGraphicsGetImageFromCurrentImageContext();
 	UIGraphicsEndImageContext();
 	return out;
@@ -466,55 +492,28 @@ static BOOL DLCalendarAvailable(void) {
 }
 
 - (void)refreshAll {
-	for (UIWindow *w in [[UIApplication sharedApplication] windows]) [self walk:w];
+	NSArray *views = [_dateViews allObjects];
+	if (views.count == 0) {
+		// Пока дата-вью не зарегистрировалась — один раз ищем по окнам.
+		for (UIWindow *w in [[UIApplication sharedApplication] windows]) [self walk:w];
+		return;
+	}
+	for (UIView *v in views) {
+		DLApplyClockToDateView(v);
+		[self layoutForDateView:v];
+		DLWidgetsView *wv = objc_getAssociatedObject(v, kDLWidgetsKey);
+		[wv refresh];
+	}
 }
 
 @end
 
 static void DLRefreshAll(void) {
 	[[DLWidgetsController shared] refreshAll];
+	DLRefreshWallpaper();
 }
 
 // ============================ Обои ===================================
-
-@interface NSObject (DLWallpaperPrivate)
-- (void)setWallpaperImage:(UIImage *)image forVariant:(long long)variant forLockScreen:(BOOL)lockScreen;
-- (void)setWallpaperImage:(UIImage *)image forVariant:(long long)variant forLockScreen:(BOOL)lockScreen options:(id)options;
-- (void)setWallpaperImage:(UIImage *)image forVariant:(long long)variant;
-- (void)setWallpaperImage:(UIImage *)image forVariant:(long long)variant options:(id)options;
-@end
-
-static BOOL DLApplyWallpaper(UIImage *image) {
-	if (!image) return NO;
-	id WC = objc_getClass("SBWallpaperController");
-	if (!WC) return NO;
-	id wc = nil;
-	if ([WC respondsToSelector:@selector(sharedInstance)]) {
-		wc = ((id (*)(id, SEL))objc_msgSend)(WC, @selector(sharedInstance));
-	}
-	if (!wc) return NO;
-
-	BOOL ok = NO;
-	@try {
-		if ([wc respondsToSelector:@selector(setWallpaperImage:forVariant:forLockScreen:)]) {
-			[wc setWallpaperImage:image forVariant:0 forLockScreen:YES];
-			ok = YES;
-		} else if ([wc respondsToSelector:@selector(setWallpaperImage:forVariant:forLockScreen:options:)]) {
-			[wc setWallpaperImage:image forVariant:0 forLockScreen:YES options:nil];
-			ok = YES;
-		} else if ([wc respondsToSelector:@selector(setWallpaperImage:forVariant:)]) {
-			[wc setWallpaperImage:image forVariant:0];
-			ok = YES;
-		} else if ([wc respondsToSelector:@selector(setWallpaperImage:forVariant:options:)]) {
-			[wc setWallpaperImage:image forVariant:0 options:nil];
-			ok = YES;
-		}
-	} @catch (NSException *e) {
-		NSLog(@"[dinalock] wallpaper failed: %@", e);
-		ok = NO;
-	}
-	return ok;
-}
 
 // Пресеты — обычные градиенты, рисуются на месте (без файлов и сети).
 static NSArray<NSDictionary *> *DLPresets(void) {
@@ -530,6 +529,123 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 		@{@"name": @"Песок",   @"a": DLColor(0xF7971E), @"b": DLColor(0xFFD200)},
 		@{@"name": @"Космос",  @"a": DLColor(0x000000), @"b": DLColor(0x434343)},
 	];
+}
+
+// ---------- выбранные обои (своя картинка поверх системных) ----------
+
+static UIImage    *gDLWallpaperCache = nil;
+static NSString   *gDLWallpaperCacheKey = nil;
+static CGSize      gDLWallpaperCacheSize = {0, 0};
+static CGFloat     gDLWallpaperCacheScale = 0.0;
+
+static NSString *DLWallpaperSelectionKey(void) {
+	if (DLWallpaperPath.length) return [@"p:" stringByAppendingString:DLWallpaperPath];
+	if (DLWallpaperPreset >= 0) return [NSString stringWithFormat:@"g:%ld", (long)DLWallpaperPreset];
+	return nil;
+}
+
+static void DLInvalidateWallpaperCache(void) {
+	gDLWallpaperCache = nil;
+	gDLWallpaperCacheKey = nil;
+	gDLWallpaperCacheSize = CGSizeZero;
+	gDLWallpaperCacheScale = 0.0;
+}
+
+static UIImage *DLCurrentWallpaperImage(CGSize size, CGFloat scale) {
+	NSString *key = DLWallpaperSelectionKey();
+	if (!key) return nil;
+	if (gDLWallpaperCache && [gDLWallpaperCacheKey isEqualToString:key] &&
+	    CGSizeEqualToSize(gDLWallpaperCacheSize, size) &&
+	    fabs(gDLWallpaperCacheScale - scale) < 0.01) {
+		return gDLWallpaperCache;
+	}
+
+	UIImage *img = nil;
+	if (DLWallpaperPath.length) {
+		UIImage *full = [UIImage imageWithContentsOfFile:DLWallpaperPath];
+		img = DLScaleImageToFill(full, size, scale);
+	} else {
+		NSArray *presets = DLPresets();
+		if (DLWallpaperPreset >= 0 && DLWallpaperPreset < (NSInteger)presets.count) {
+			NSDictionary *d = presets[DLWallpaperPreset];
+			img = DLGradientImage(size, scale, d[@"a"], d[@"b"]);
+		}
+	}
+
+	gDLWallpaperCache = img;
+	gDLWallpaperCacheKey = key;
+	gDLWallpaperCacheSize = size;
+	gDLWallpaperCacheScale = scale;
+	return img;
+}
+
+// Ищем системную вью обоев, чтобы вставить картинку прямо над ней,
+// а не под непрозрачный фон.
+static UIView *DLFindWallpaperView(UIView *root, NSInteger depth) {
+	if (!root || depth > 8) return nil;
+	for (UIView *v in root.subviews) {
+		NSString *cn = NSStringFromClass([v class]);
+		if ([cn rangeOfString:@"Wallpaper"].location != NSNotFound) return v;
+		UIView *found = DLFindWallpaperView(v, depth + 1);
+		if (found) return found;
+	}
+	return nil;
+}
+
+// Ставим картинку над системными обоями локскрина: часы/виджеты/
+// уведомления остаются сверху.
+static void DLApplyWallpaperToView(UIView *view) {
+	if (!view) return;
+	UIImageView *iv = objc_getAssociatedObject(view, kDLWallpaperViewKey);
+
+	UIView *root = view.window ?: view;
+	UIView *anchor = DLFindWallpaperView(root, 0);
+	if (anchor == view) anchor = nil;
+	UIView *container = anchor.superview ?: view;
+
+	UIImage *img = DLEnabled ? DLCurrentWallpaperImage(container.bounds.size, [UIScreen mainScreen].scale) : nil;
+
+	if (!img) {
+		if (iv) {
+			[iv removeFromSuperview];
+			objc_setAssociatedObject(view, kDLWallpaperViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		}
+		return;
+	}
+
+	if (!iv) {
+		iv = [[UIImageView alloc] initWithFrame:container.bounds];
+		iv.contentMode = UIViewContentModeScaleAspectFill;
+		iv.clipsToBounds = YES;
+		iv.userInteractionEnabled = NO;
+		iv.backgroundColor = [UIColor blackColor];
+		iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+		objc_setAssociatedObject(view, kDLWallpaperViewKey, iv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	}
+
+	if (anchor) {
+		NSArray *subs = container.subviews;
+		NSUInteger ai = [subs indexOfObject:anchor];
+		NSUInteger ii = [subs indexOfObject:iv];
+		if (ii == NSNotFound || ii != ai + 1) [container insertSubview:iv aboveSubview:anchor];
+	} else if (iv.superview != container) {
+		[container insertSubview:iv atIndex:0];
+	} else if ([container.subviews firstObject] != iv) {
+		[container sendSubviewToBack:iv];
+	}
+
+	if (iv.image != img) iv.image = img;
+	if (!CGRectEqualToRect(iv.frame, container.bounds)) iv.frame = container.bounds;
+}
+
+static void DLRefreshWallpaper(void) {
+	DLApplyWallpaperToView(gDLLockScreenView);
+}
+
+static void DLNoteLockScreenView(UIView *v) {
+	if (!v) return;
+	gDLLockScreenView = v;
+	DLApplyWallpaperToView(v);
 }
 
 // ===================== Окно-оверлей поверх локскрина =================
@@ -685,6 +801,9 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 			[_items addObject:[@{@"name": d[@"name"], @"a": d[@"a"], @"b": d[@"b"]} mutableCopy]];
 		}
 		_selected = 0;
+		if (DLWallpaperPreset >= 0 && DLWallpaperPreset < (NSInteger)_items.count) {
+			_selected = DLWallpaperPreset;
+		}
 	}
 	return self;
 }
@@ -807,6 +926,14 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 				NSString *name = [[d[@"path"] lastPathComponent] stringByDeletingPathExtension];
 				[self->_items addObject:[@{@"name": name ?: @"Фото", @"path": d[@"path"]} mutableCopy]];
 			}
+			if (DLWallpaperPath.length) {
+				for (NSUInteger i = 0; i < self->_items.count; i++) {
+					if ([self->_items[i][@"path"] isEqualToString:DLWallpaperPath]) {
+						self->_selected = (NSInteger)i;
+						break;
+					}
+				}
+			}
 			if (self->_items.count > base) {
 				[self->_cv reloadData];
 			}
@@ -892,26 +1019,26 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 	if (_selected < 0 || _selected >= (NSInteger)_items.count) return;
 	NSDictionary *item = _items[_selected];
 
-	UIImage *img = nil;
-	if (item[@"a"] && item[@"b"]) {
-		CGSize size = [UIScreen mainScreen].bounds.size;
-		img = DLGradientImage(size, [UIScreen mainScreen].scale, item[@"a"], item[@"b"]);
-	} else if (item[@"path"]) {
-		img = [UIImage imageWithContentsOfFile:item[@"path"]];
-	}
-
-	if (!img) {
+	if (item[@"path"]) {
+		DLWallpaperPath = item[@"path"];
+		DLWallpaperPreset = -1;
+		DLInvalidateWallpaperCache();
+		DLSavePref(@"WallpaperPath", DLWallpaperPath);
+		DLSavePref(@"WallpaperPreset", @(-1));
+	} else if (item[@"a"] && item[@"b"]) {
+		DLWallpaperPath = nil;
+		DLWallpaperPreset = _selected;
+		DLInvalidateWallpaperCache();
+		DLSavePref(@"WallpaperPath", @"");
+		DLSavePref(@"WallpaperPreset", @(DLWallpaperPreset));
+	} else {
 		DLAlert(self, @"Не получилось", @"Картинка не загрузилась. Попробуй выбрать другую.");
 		return;
 	}
 
-	BOOL ok = DLApplyWallpaper(img);
-	if (ok) {
-		[[DLOverlay shared] close];
-	} else {
-		DLAlert(self, @"Не удалось применить",
-			@"Эта версия iOS не отдала обои через SBWallpaperController. Выбери фото и установи его вручную через Настройки → Обои.");
-	}
+	// Применяем сразу и закрываем галерею — без респринга и без приватных API.
+	DLRefreshWallpaper();
+	[[DLOverlay shared] close];
 }
 
 - (void)customizeTapped {
@@ -1120,7 +1247,8 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 }
 
 - (void)live {
-	DLRefreshAll();
+	// Только часы/виджеты: обои не перегенерируем на каждое движение слайдера.
+	[[DLWidgetsController shared] refreshAll];
 }
 
 - (void)clockToggled {
@@ -1215,7 +1343,7 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 
 	UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
 		initWithTarget:self action:@selector(onLongPress:)];
-	lp.minimumPressDuration = 0.5;
+	lp.minimumPressDuration = 0.45;
 	lp.allowableMovement = 40.0;
 	lp.cancelsTouchesInView = NO;
 	lp.delaysTouchesEnded = NO;
@@ -1238,12 +1366,9 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 
 - (void)onLongPress:(UILongPressGestureRecognizer *)g {
 	if (g.state != UIGestureRecognizerStateBegan) return;
-	// Не открываем галерею при удержании на кнопках, уведомлениях
-	// и в нижней зоне с фонариком/камерой.
+	// Не открываем галерею при удержании на кнопках и уведомлениях.
 	UIView *host = g.view;
 	CGPoint p = [g locationInView:host];
-	CGFloat h = host.bounds.size.height;
-	if (p.y < 60.0 || p.y > h - 140.0) return;
 	UIView *hit = [host hitTest:p withEvent:nil];
 	for (UIView *v = hit; v && v != host; v = v.superview) {
 		NSString *cn = NSStringFromClass([v class]);
@@ -1263,6 +1388,9 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 
 - (void)trigger {
 	if (!DLEnabled || !DLLongPress) return;
+	// Экран блокировки должен быть реально на экране.
+	UIView *lv = gDLLockScreenView;
+	if (!lv || !lv.window || lv.hidden || lv.alpha < 0.01) return;
 	if ([[DLOverlay shared] isOpen]) return;
 
 	UIImpactFeedbackGenerator *h =
@@ -1277,6 +1405,16 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 // ============================== Хуки =================================
 
 %hook SBFLockScreenDateView
+
+- (void)didMoveToWindow {
+	%orig;
+	UIView *v = (UIView *)self;
+	if (v.window) {
+		DLApplyClockToDateView(v);
+		[[DLWidgetsController shared] layoutForDateView:v];
+		[[DLGesture shared] attach:v.window];
+	}
+}
 
 - (void)layoutSubviews {
 	%orig;
@@ -1305,16 +1443,26 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
 	%orig;
-	[[DLGesture shared] attach:((UIViewController *)self).view];
+	UIView *v = ((UIViewController *)self).view;
+	DLNoteLockScreenView(v);
+	[[DLGesture shared] attach:v];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
 	%orig;
-	[[DLGesture shared] attach:((UIViewController *)self).view];
+	UIView *v = ((UIViewController *)self).view;
+	DLNoteLockScreenView(v);
+	[[DLGesture shared] attach:v];
+}
+
+- (void)viewDidLayoutSubviews {
+	%orig;
+	DLNoteLockScreenView(((UIViewController *)self).view);
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
 	%orig;
+	if (gDLLockScreenView == ((UIViewController *)self).view) gDLLockScreenView = nil;
 	[[DLOverlay shared] close];
 }
 
@@ -1322,9 +1470,23 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 
 %hook SBLockScreenViewControllerBase
 
+- (void)viewWillAppear:(BOOL)animated {
+	%orig;
+	UIView *v = ((UIViewController *)self).view;
+	DLNoteLockScreenView(v);
+	[[DLGesture shared] attach:v];
+}
+
 - (void)viewDidAppear:(BOOL)animated {
 	%orig;
-	[[DLGesture shared] attach:((UIViewController *)self).view];
+	UIView *v = ((UIViewController *)self).view;
+	DLNoteLockScreenView(v);
+	[[DLGesture shared] attach:v];
+}
+
+- (void)viewDidLayoutSubviews {
+	%orig;
+	DLNoteLockScreenView(((UIViewController *)self).view);
 }
 
 %end
