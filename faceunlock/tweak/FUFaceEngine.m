@@ -201,7 +201,7 @@ static void FUEngineSettingsChanged(CFNotificationCenterRef center,
 /// average luminances plus horizontal/vertical gradient energy. Cheap, stable,
 /// and good enough for single-user unlock on 640x480 camera frames.
 - (NSArray<NSNumber *> *)vectorFromCGImage:(CGImageRef)cgImage {
-    const size_t kGrid = 8; // 8x8 = 64 luminance cells
+    enum { kGrid = 8 }; // 8x8 = 64 luminance cells
 
     CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
     size_t width = kGrid * 4;
@@ -213,7 +213,7 @@ static void FUEngineSettingsChanged(CFNotificationCenterRef center,
     }
 
     CGContextRef ctx = CGBitmapContextCreate(pixels, width, height, 8, width, gray,
-                                             kCGImageAlphaNone);
+                                             (CGBitmapInfo)kCGImageAlphaNone);
     CGColorSpaceRelease(gray);
     if (!ctx) {
         free(pixels);
