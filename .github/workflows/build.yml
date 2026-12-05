@@ -30,6 +30,14 @@ jobs:
           make -C gestures package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           cp gestures/packages/*.deb packages/
 
+      # dinalock — отдельный пакет со своим control, поэтому собирается
+      # из своей директории, отдельно от корневого aggregate.
+      - name: Build dinalock .debs
+        run: |
+          make -C dinalock package FINALPACKAGE=1
+          make -C dinalock package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          cp dinalock/packages/*.deb packages/
+
       - uses: actions/upload-artifact@v4
         with:
           name: debs
