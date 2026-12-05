@@ -3,19 +3,19 @@ Label: listrise
 Suite: stable
 Version: 1.0
 Codename: ios
-Date: Sat, 05 Dec 2026 08:46:50 GMT
+Date: Sat, 05 Dec 2026 08:51:47 GMT
 Architectures: iphoneos-arm iphoneos-arm64
 Components: main
 Description: listrise repo (dinapenis, iOS 12-15)
 MD5Sum:
- 26af9841fcdc7227c345b223a8389f28             4202 Packages
- a40da141116d3ab79bb15ad9204929c8             1630 Packages.gz
- 1d7e78f6fea6ef2c628fdaa58d967443             1722 Packages.bz2
+ 1f8c28201a15d686a1211b8d1e70b5f9             4202 Packages
+ bbbc39e18b8d163bd6d2db7a4a531170             1640 Packages.gz
+ c634835650bf1a843dbfb41b6eee2958             1715 Packages.bz2
 SHA1:
- 3e74da5676b87e94a721a3ca2636a7e830211c24             4202 Packages
- 6822e744f4239d93095d18ac16b8ecec034561c5             1630 Packages.gz
- 87b2dae1d718ca39b79c1e0f04cf593c085b28e8             1722 Packages.bz2
+ 3da105ac480a3dc209f87735ce7c5615d198826c             4202 Packages
+ 0ff6aa8107381a8916d1b3dfef5ea6eda200e2c4             1640 Packages.gz
+ 1cc7e4d181e1ad460d5b91f35dadec90e0116251             1715 Packages.bz2
 SHA256:
- 61ff10900c06c85fca7dbbaab37c514bd5e38afedb78d8c3dae7000b4c7a5928             4202 Packages
- de5ba23cfbc192db90d60c625141dc32ee494adcdd0354e407108e59274bf071             1630 Packages.gz
- 73ddb0dd9b63d30cfd95e9ae782d5a5c6db8d30eaec6441152898cdd693d2ef3             1722 Packages.bz2
+ 0fa2fc331c12bc2993292daaba8585093995d510eb558db0540485bd057bd202             4202 Packages
+ 83e4617de33970e4616aa36772b6ac28134f6ecc929bf41e1f7861803caf3cda             1640 Packages.gz
+ 38ed6ab0222715c7e1cedf99548d37f7ae81f68b96a0d5e2d2f749e719bfb5fb             1715 Packages.bz2
