@@ -48,10 +48,16 @@ jobs:
 
       - name: Build APT repo
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq dpkg-dev bzip2
+          sudo apt-get update -qq && sudo apt-get install -y -qq dpkg-dev bzip2 apt-utils
           cp CydiaIcon.png index.html repo/
           cd repo
-          apt-ftparchive packages debs > Packages
+          # apt-ftparchive живёт в apt-utils, но на новых образах он может
+          # отсутствовать — dpkg-scanpackages из dpkg-dev делает то же самое.
+          if command -v apt-ftparchive >/dev/null 2>&1; then
+            apt-ftparchive packages debs > Packages
+          else
+            dpkg-scanpackages debs /dev/null > Packages
+          fi
           gzip -kf Packages
           bzip2 -kf Packages
           python3 ../scripts/make_release.py .
