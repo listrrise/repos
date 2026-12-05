@@ -648,6 +648,26 @@ static void DLNoteLockScreenView(UIView *v) {
 	DLApplyWallpaperToView(v);
 }
 
+// Реально ли сейчас показан локскрин (а не домашний экран).
+static BOOL DLLockScreenIsShowing(void) {
+	Class mgr = objc_getClass("SBLockScreenManager");
+	if (mgr) {
+		id m = nil;
+		if ([mgr respondsToSelector:@selector(sharedInstance)]) {
+			m = ((id (*)(id, SEL))objc_msgSend)(mgr, @selector(sharedInstance));
+		}
+		if (m) {
+			if ([m respondsToSelector:@selector(isUILocked)]) {
+				return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isUILocked));
+			}
+			if ([m respondsToSelector:@selector(isLocked)]) {
+				return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isLocked));
+			}
+		}
+	}
+	return gDLLockScreenView != nil;
+}
+
 // ===================== Окно-оверлей поверх локскрина =================
 
 @interface DLOverlay : NSObject
@@ -1391,6 +1411,7 @@ static void DLNoteLockScreenView(UIView *v) {
 	// Экран блокировки должен быть реально на экране.
 	UIView *lv = gDLLockScreenView;
 	if (!lv || !lv.window || lv.hidden || lv.alpha < 0.01) return;
+	if (!DLLockScreenIsShowing()) return;
 	if ([[DLOverlay shared] isOpen]) return;
 
 	UIImpactFeedbackGenerator *h =
@@ -1487,6 +1508,11 @@ static void DLNoteLockScreenView(UIView *v) {
 - (void)viewDidLayoutSubviews {
 	%orig;
 	DLNoteLockScreenView(((UIViewController *)self).view);
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+	%orig;
+	if (gDLLockScreenView == ((UIViewController *)self).view) gDLLockScreenView = nil;
 }
 
 %end

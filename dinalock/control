@@ -1,6 +1,6 @@
 Package: com.listrise.dinalock
 Name: dinalock
-Version: 0.1.2
+Version: 0.1.3
 Architecture: iphoneos-arm
 Description: Экран блокировки как в iOS 16: галерея обоев, настройка часов, виджеты
 Maintainer: listrise
