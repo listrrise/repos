@@ -1,0 +1,9 @@
+Package: com.listrise.faceunlock
+Name: FaceUnlock
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: Face ID на iPhone 5s через фронтальную камеру: разблокировка с оставлением на локскрине, повтор после свайпа, добавление лица в настройках.
+Maintainer: listrise
+Author: listrise
+Section: Tweaks (iOS 12-15)
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 12.0)

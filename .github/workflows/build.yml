@@ -38,6 +38,12 @@ jobs:
           make -C dinalock package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           cp dinalock/packages/*.deb packages/
 
+      - name: Build faceunlock .debs
+        run: |
+          make -C faceunlock package FINALPACKAGE=1
+          make -C faceunlock package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          cp faceunlock/packages/*.deb packages/
+
       - uses: actions/upload-artifact@v4
         with:
           name: debs
