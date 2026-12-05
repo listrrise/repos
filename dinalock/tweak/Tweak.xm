@@ -875,7 +875,9 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 	NSInteger old = _selected;
 	_selected = ip.item;
 	NSMutableArray *paths = [NSMutableArray array];
-	if (old >= 0 && old < (NSInteger)_items.count) [paths addObject:[NSIndexPath indexPathForItem:old inSection:0]];
+	if (old != ip.item && old >= 0 && old < (NSInteger)_items.count) {
+		[paths addObject:[NSIndexPath indexPathForItem:old inSection:0]];
+	}
 	[paths addObject:ip];
 	[cv reloadItemsAtIndexPaths:paths];
 }
@@ -1236,6 +1238,22 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 
 - (void)onLongPress:(UILongPressGestureRecognizer *)g {
 	if (g.state != UIGestureRecognizerStateBegan) return;
+	// Не открываем галерею при удержании на кнопках, уведомлениях
+	// и в нижней зоне с фонариком/камерой.
+	UIView *host = g.view;
+	CGPoint p = [g locationInView:host];
+	CGFloat h = host.bounds.size.height;
+	if (p.y < 60.0 || p.y > h - 140.0) return;
+	UIView *hit = [host hitTest:p withEvent:nil];
+	for (UIView *v = hit; v && v != host; v = v.superview) {
+		NSString *cn = NSStringFromClass([v class]);
+		if ([v isKindOfClass:[UIControl class]] ||
+		    [v isKindOfClass:[UITableViewCell class]] ||
+		    [v isKindOfClass:[UICollectionViewCell class]] ||
+		    [cn rangeOfString:@"Notification"].location != NSNotFound) {
+			return;
+		}
+	}
 	[self trigger];
 }
 

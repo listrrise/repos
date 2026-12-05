@@ -64,7 +64,9 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSListCell</string>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
 			<key>defaults</key>
 			<string>com.listrise.dinalock</string>
 			<key>key</key>
