@@ -159,7 +159,7 @@ static UILabel *DLLargestLabel(UIView *root, UILabel *best) {
 
 static UILabel *DLTimeLabel(UIView *dateView) {
 	UILabel *l = nil;
-	@try { l = [dateView valueForKey:@"timeLabel"]; } @catch (__unused NSException *e) {}
+	@try { l = [dateView valueForKey:@"timeLabel"]; } @catch (NSException *e) { (void)e; }
 	if (![l isKindOfClass:[UILabel class]]) l = nil;
 	if (!l) l = DLLargestLabel(dateView, nil);
 	return l;
@@ -324,7 +324,7 @@ static BOOL DLCalendarAvailable(void) {
 		df.dateFormat = @"EEEE, d MMMM";
 		NSString *s = [df stringFromDate:[NSDate date]];
 		if (s.length > 0) {
-			s = [[s substringToIndex:1] uppercaseString] stringByAppendingString:[s substringFromIndex:1]];
+			s = [[[s substringToIndex:1] uppercaseString] stringByAppendingString:[s substringFromIndex:1]];
 		}
 		[_calendarCard setValue:s];
 		return;
@@ -486,11 +486,11 @@ static void DLRefreshAll(void) {
 
 static BOOL DLApplyWallpaper(UIImage *image) {
 	if (!image) return NO;
-	Class WC = objc_getClass("SBWallpaperController");
+	id WC = objc_getClass("SBWallpaperController");
 	if (!WC) return NO;
 	id wc = nil;
 	if ([WC respondsToSelector:@selector(sharedInstance)]) {
-		wc = [(id)WC sharedInstance];
+		wc = ((id (*)(id, SEL))objc_msgSend)(WC, @selector(sharedInstance));
 	}
 	if (!wc) return NO;
 
@@ -1262,8 +1262,8 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 
 - (void)layoutSubviews {
 	%orig;
-	DLApplyClockToDateView(self);
-	[[DLWidgetsController shared] layoutForDateView:self];
+	DLApplyClockToDateView((UIView *)self);
+	[[DLWidgetsController shared] layoutForDateView:(UIView *)self];
 }
 
 %end
@@ -1273,7 +1273,7 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 - (void)viewDidLayoutSubviews {
 	%orig;
 	Class dvc = NSClassFromString(@"SBFLockScreenDateView");
-	for (UIView *v in self.view.subviews) {
+	for (UIView *v in ((UIViewController *)self).view.subviews) {
 		if ([v isKindOfClass:dvc]) {
 			DLApplyClockToDateView(v);
 			[[DLWidgetsController shared] layoutForDateView:v];
@@ -1287,12 +1287,12 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
 	%orig;
-	[[DLGesture shared] attach:self.view];
+	[[DLGesture shared] attach:((UIViewController *)self).view];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
 	%orig;
-	[[DLGesture shared] attach:self.view];
+	[[DLGesture shared] attach:((UIViewController *)self).view];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -1306,7 +1306,7 @@ static NSArray<NSDictionary *> *DLPresets(void) {
 
 - (void)viewDidAppear:(BOOL)animated {
 	%orig;
-	[[DLGesture shared] attach:self.view];
+	[[DLGesture shared] attach:((UIViewController *)self).view];
 }
 
 %end
