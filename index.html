@@ -425,7 +425,7 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
   }
   function build(){
     layers=LAYERS.map(function(cfg){
-      var n=Math.min(MOBILE?150:260,Math.max(MOBILE?12:18,Math.round(W*H*cfg.n*(MOBILE ? 0.55 : 1)))),arr=[];
+      var n=Math.min(MOBILE?150:260,Math.max(MOBILE?12:18,Math.round(W*H*cfg.n*(MOBILE?.55:1)))),arr=[];
       for(var i=0;i<n;i++){var s=makeStar(cfg);s.a=s.base;arr.push(s);}
       return arr;
     });
@@ -510,7 +510,7 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
       el.style.opacity=.07+depth*.16;
       el.style.filter = MOBILE ? "none" : "drop-shadow(0 0 22px rgba(217,119,87,.55))"+(blur>.35?" blur("+blur.toFixed(1)+"px)":"");
       if(MOBILE) el.style.opacity = (0.10 + depth * 0.13).toFixed(3);
-      if(!MOBILE) el.style.mixBlendMode="screen";
+      el.style.mixBlendMode="screen";
       var dx=dir*(W+260);
       el.animate([
         {transform:"translate("+(sx-dir*130)+"px,"+sy+"px) rotate("+r0+"deg)"},
