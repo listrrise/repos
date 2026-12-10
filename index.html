@@ -212,7 +212,11 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
 /* ---- mobile performance ---- */
 @media (max-width: 768px){
   .grain{display:none}
-  .nebula{animation:none;opacity:.55}
+  .cursor-glow{display:none}
+  .nebula{animation:none;opacity:.6;inset:0;mix-blend-mode:normal;filter:none;will-change:auto;
+    background:radial-gradient(60% 40% at 18% 22%, rgba(109,40,217,.22), transparent 70%),
+               radial-gradient(55% 38% at 82% 12%, rgba(37,99,235,.14), transparent 72%),
+               radial-gradient(60% 45% at 64% 88%, rgba(217,119,87,.09), transparent 72%)}
   h1{animation:none;background-position:50% 50%}
   .avatar{animation:none}
   .avatar::before{animation:none}
@@ -409,8 +413,17 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
   /* ---------- starfield ---------- */
   var cv=document.getElementById("stars"), cx=cv.getContext("2d");
   var MOBILE = window.matchMedia("(max-width: 768px)").matches;
-  var DPR_CAP = MOBILE ? 1.5 : 2;
-  var FRAME_GAP = MOBILE ? (1000/32) : 0;
+  var LOW_END = MOBILE && (
+    (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
+    (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
+    (navigator.userAgentData && navigator.userAgentData.mobile && screen.width < 400)
+  );
+  var DPR_CAP = MOBILE ? (LOW_END ? 1 : 1.35) : 2;
+  var FPS = MOBILE ? (LOW_END ? 24 : 30) : 0;
+  var FRAME_GAP = FPS ? (1000/FPS) : 0;
+  var STAR_CAP = MOBILE ? (LOW_END ? 90 : 130) : 260;
+  var STAR_MIN = MOBILE ? (LOW_END ? 10 : 12) : 18;
+  var STAR_SCALE = MOBILE ? (LOW_END ? 0.34 : 0.5) : 1;
   var W=0,H=0,DPR=1,layers=[],shooters=[],raf=null,last=0;
   var LAYERS=[
     {n:.000075,speed:5,rMin:.25,rMax:.8,aMin:.30,aMax:.62,violet:.18},
@@ -425,7 +438,7 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
   }
   function build(){
     layers=LAYERS.map(function(cfg){
-      var n=Math.min(MOBILE?150:260,Math.max(MOBILE?12:18,Math.round(W*H*cfg.n*(MOBILE?.55:1)))),arr=[];
+      var n=Math.min(STAR_CAP,Math.max(STAR_MIN,Math.round(W*H*cfg.n*STAR_SCALE))),arr=[];
       for(var i=0;i<n;i++){var s=makeStar(cfg);s.a=s.base;arr.push(s);}
       return arr;
     });
@@ -462,7 +475,7 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
     var dt=Math.min(.05,(now-last)/1000)||0; last=now; var t=now/1000;
     cx.fillStyle="#04040a"; cx.fillRect(0,0,W,H);
     for(var li=0;li<layers.length;li++){var arr=layers[li];for(var i=0;i<arr.length;i++)drawStar(arr[i],t,dt);}
-    if(Math.random()<.004&&shooters.length<2) spawnShooter();
+    if(!MOBILE&&Math.random()<.004&&shooters.length<2) spawnShooter();
     for(var k=shooters.length-1;k>=0;k--){
       var sh=shooters[k]; sh.life-=dt; sh.x+=sh.vx*dt; sh.y+=sh.vy*dt;
       if(sh.life<=0){shooters.splice(k,1);continue;}
@@ -492,7 +505,9 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
     if(!layer||reduceMotion) return;
     var NS="http://www.w3.org/2000/svg";
     var MOBILE = window.matchMedia("(max-width: 768px)").matches;
-    function count(){return MOBILE?5:13;}
+    var LOW_END = MOBILE && ((navigator.deviceMemory && navigator.deviceMemory <= 4) ||
+      (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4));
+    function count(){return MOBILE ? (LOW_END ? 3 : 4) : 13;}
     function spawn(){
       var el=document.createElementNS(NS,"svg");
       el.setAttribute("viewBox","0 0 24 24"); el.setAttribute("fill","#D97757"); el.setAttribute("aria-hidden","true");
@@ -510,7 +525,7 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
       el.style.opacity=.07+depth*.16;
       el.style.filter = MOBILE ? "none" : "drop-shadow(0 0 22px rgba(217,119,87,.55))"+(blur>.35?" blur("+blur.toFixed(1)+"px)":"");
       if(MOBILE) el.style.opacity = (0.10 + depth * 0.13).toFixed(3);
-      el.style.mixBlendMode="screen";
+      if(!MOBILE) el.style.mixBlendMode="screen";
       var dx=dir*(W+260);
       el.animate([
         {transform:"translate("+(sx-dir*130)+"px,"+sy+"px) rotate("+r0+"deg)"},
