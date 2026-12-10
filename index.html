@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#04040a">
+<meta name="color-scheme" content="dark">
 <title>listrise repo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -93,7 +94,7 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .copy{flex-shrink:0;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.075);color:#fff;
   border-radius:999px;padding:8px 15px;font:inherit;font-size:.78rem;font-weight:600;cursor:pointer;
-  transition:background .2s,transform .15s,box-shadow .2s}
+  transition:background .2s,transform .15s,box-shadow .2s;touch-action:manipulation}
 .copy:hover{background:rgba(255,255,255,.16);box-shadow:0 0 22px -4px rgba(167,139,250,.7)}
 .copy:active{transform:scale(.94)}
 
@@ -107,7 +108,7 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
   -webkit-backdrop-filter:blur(20px) saturate(200%);backdrop-filter:blur(20px) saturate(200%);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.6), inset 0 -12px 26px -10px rgba(255,255,255,.10),
              inset 0 12px 26px -16px rgba(0,0,0,.7), 0 16px 38px -16px rgba(0,0,0,.9);
-  transition:transform .3s cubic-bezier(.2,.9,.25,1.12), box-shadow .3s, border-color .3s}
+  transition:transform .3s cubic-bezier(.2,.9,.25,1.12), box-shadow .3s, border-color .3s;touch-action:manipulation}
 .btn::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
   background:linear-gradient(180deg, rgba(255,255,255,.35), transparent 42%);opacity:.3;transition:opacity .3s}
 .btn::after{content:"";position:absolute;inset:-70%;z-index:-1;pointer-events:none;border-radius:44%;
@@ -132,7 +133,7 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
   font:inherit;font-size:.85rem;font-weight:600;color:rgba(222,224,255,.6);white-space:nowrap;
   background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);
   -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
-  transition:color .2s, background .2s, border-color .2s, box-shadow .2s, transform .2s}
+  transition:color .2s, background .2s, border-color .2s, box-shadow .2s, transform .2s;touch-action:manipulation}
 .tab:hover{color:#fff;background:rgba(255,255,255,.08);transform:translateY(-1px)}
 .tab:active{transform:scale(.97)}
 .tab:focus-visible{outline:2px solid #a78bfa;outline-offset:3px}
@@ -208,6 +209,23 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
   transition:opacity .3s, transform .3s}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
+/* ---- mobile performance ---- */
+@media (max-width: 768px){
+  .grain{display:none}
+  .nebula{animation:none;opacity:.55}
+  h1{animation:none;background-position:50% 50%}
+  .avatar{animation:none}
+  .avatar::before{animation:none}
+  .hero,.source,.card,.tab,.btn,.copy,.sfx{-webkit-backdrop-filter:none;backdrop-filter:none}
+  .hero{background:radial-gradient(90% 60% at 50% -10%, rgba(139,92,246,.14), transparent 70%),
+         linear-gradient(160deg, rgba(255,255,255,.05), rgba(255,255,255,.012) 50%, rgba(255,255,255,.03)), rgba(10,9,20,.85)}
+  .card{background:linear-gradient(160deg, rgba(255,255,255,.05), rgba(255,255,255,.01) 58%, rgba(255,255,255,.03)), rgba(8,7,16,.86)}
+  .source{background:linear-gradient(160deg, rgba(255,255,255,.06), rgba(255,255,255,.015)), rgba(10,9,20,.85)}
+  .tab{background:rgba(255,255,255,.05)}
+  .btn::after{display:none}
+  .card{box-shadow:inset 0 1px 0 rgba(255,255,255,.14), 0 14px 34px -26px rgba(0,0,0,.95)}
+  .card:hover{transform:none}
+}
 @media (prefers-reduced-motion: reduce){
   .nebula,.grain,.avatar,.avatar::before,h1{animation:none}
   .card{opacity:1;animation:none}
@@ -390,6 +408,9 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
 
   /* ---------- starfield ---------- */
   var cv=document.getElementById("stars"), cx=cv.getContext("2d");
+  var MOBILE = window.matchMedia("(max-width: 768px)").matches;
+  var DPR_CAP = MOBILE ? 1.5 : 2;
+  var FRAME_GAP = MOBILE ? (1000/32) : 0;
   var W=0,H=0,DPR=1,layers=[],shooters=[],raf=null,last=0;
   var LAYERS=[
     {n:.000075,speed:5,rMin:.25,rMax:.8,aMin:.30,aMax:.62,violet:.18},
@@ -404,13 +425,13 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
   }
   function build(){
     layers=LAYERS.map(function(cfg){
-      var n=Math.min(260,Math.max(18,Math.round(W*H*cfg.n))),arr=[];
+      var n=Math.min(MOBILE?150:260,Math.max(MOBILE?12:18,Math.round(W*H*cfg.n*(MOBILE?.55:1)))),arr=[];
       for(var i=0;i<n;i++){var s=makeStar(cfg);s.a=s.base;arr.push(s);}
       return arr;
     });
   }
   function resize(){
-    DPR=Math.min(window.devicePixelRatio||1,2); W=innerWidth; H=innerHeight;
+    DPR=Math.min(window.devicePixelRatio||1,DPR_CAP); W=innerWidth; H=innerHeight;
     cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
     cv.style.width=W+"px"; cv.style.height=H+"px";
     cx.setTransform(DPR,0,0,DPR,0,0); build();
@@ -433,10 +454,11 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
     var alpha=Math.max(0,Math.min(1,s.a*(.6+.4*Math.sin(t*s.twSp+s.tw))));
     if(alpha<.015) return;
     cx.fillStyle=s.violet?"rgba(196,181,253,"+alpha.toFixed(3)+")":"rgba(255,255,255,"+alpha.toFixed(3)+")";
-    if(s.r>1){cx.shadowBlur=9;cx.shadowColor=s.violet?"rgba(167,139,250,.85)":"rgba(210,225,255,.8)";}
+    if(!MOBILE && s.r>1){cx.shadowBlur=9;cx.shadowColor=s.violet?"rgba(167,139,250,.85)":"rgba(210,225,255,.8)";}
     cx.beginPath(); cx.arc(s.x,s.y,s.r,0,6.2832); cx.fill(); cx.shadowBlur=0;
   }
   function frame(now){
+    if(FRAME_GAP && now-last < FRAME_GAP){ raf=requestAnimationFrame(frame); return; }
     var dt=Math.min(.05,(now-last)/1000)||0; last=now; var t=now/1000;
     cx.fillStyle="#04040a"; cx.fillRect(0,0,W,H);
     for(var li=0;li<layers.length;li++){var arr=layers[li];for(var i=0;i<arr.length;i++)drawStar(arr[i],t,dt);}
@@ -469,7 +491,8 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
     var layer=document.getElementById("claudes");
     if(!layer||reduceMotion) return;
     var NS="http://www.w3.org/2000/svg";
-    function count(){return innerWidth<720?8:13;}
+    var MOBILE = window.matchMedia("(max-width: 768px)").matches;
+    function count(){return MOBILE?5:13;}
     function spawn(){
       var el=document.createElementNS(NS,"svg");
       el.setAttribute("viewBox","0 0 24 24"); el.setAttribute("fill","#D97757"); el.setAttribute("aria-hidden","true");
@@ -485,7 +508,8 @@ h1{margin:2px 0 10px;font-size:clamp(1.9rem,6vw,3rem);line-height:1.05;letter-sp
       var blur=(1-depth)*1.8;
       el.style.width=size+"px"; el.style.height=size+"px";
       el.style.opacity=.07+depth*.16;
-      el.style.filter="drop-shadow(0 0 22px rgba(217,119,87,.55))"+(blur>.35?" blur("+blur.toFixed(1)+"px)":"");
+      el.style.filter = MOBILE ? "none" : "drop-shadow(0 0 22px rgba(217,119,87,.55))"+(blur>.35?" blur("+blur.toFixed(1)+"px)":"");
+      if(MOBILE) el.style.opacity = (0.10 + depth * 0.13).toFixed(3);
       el.style.mixBlendMode="screen";
       var dx=dir*(W+260);
       el.animate([
