@@ -1,6 +1,6 @@
 # dinapenis + dinagestures + dinalock + FaceUnlock
 
-**Sileo-репозиторий:** `https://listrrise.github.io/repos/`
+**Sileo-репозиторий:** `listrrepo.xyz.ci или listrrise.github.io/repos`
 
 ## dinapenis (v0.6.0) — Dynamic Island для iOS 12–15
 - Остров-пилюля поверх всего, музыка, звонки, свайпы треков.
