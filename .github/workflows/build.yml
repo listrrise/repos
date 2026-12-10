@@ -64,6 +64,9 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq dpkg-dev bzip2 apt-utils
           cp CydiaIcon.png index.html repo/
+          # peaceiris/actions-gh-pages перезаписывает ветку целиком —
+          # без CNAME кастомный домен listrrepo.xyz.ci отваливается.
+          if [ -f CNAME ]; then cp CNAME repo/; fi
           cd repo
           # apt-ftparchive живёт в apt-utils, но на новых образах он может
           # отсутствовать — dpkg-scanpackages из dpkg-dev делает то же самое.
