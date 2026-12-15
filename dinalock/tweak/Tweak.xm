@@ -1,6 +1,5 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
-#import <EventKit/EventKit.h>
 #include <notify.h>
 #include <objc/runtime.h>
 #include <objc/message.h>
@@ -39,6 +38,7 @@ static void DLRefreshAll(void);
 static void DLApplyWallpaperToView(UIView *view);
 static void DLRefreshWallpaper(void);
 static UIView *DLLockScreenViewFromManager(void);
+static void DLRequestSync(void);
 
 static void DLLoadPrefs(void) {
 	NSDictionary *p = [NSDictionary dictionaryWithContentsOfFile:kDLPrefsPath];
@@ -69,8 +69,12 @@ static void DLSavePref(NSString *key, id value) {
 
 static void DLPrefsCallback(CFNotificationCenterRef center, void *observer,
 		CFStringRef name, const void *object, CFDictionaryRef userInfo) {
-	DLLoadPrefs();
-	dispatch_async(dispatch_get_main_queue(), ^{ DLRefreshAll(); });
+	// Darwin-нотификация приходит на произвольном потоке, а глобальные
+	// настройки читает main-поток — переносим загрузку целиком на main.
+	dispatch_async(dispatch_get_main_queue(), ^{
+		DLLoadPrefs();
+		DLRefreshAll();
+	});
 }
 
 // ============================ Хелперы ================================
@@ -274,14 +278,6 @@ static UIView *DLClockViewForLock(UIView *lockView) {
 
 // ======================= Виджеты под часами ==========================
 
-// Разрешение на календарь: без ключа в Info.plist SpringBoard iOS 12
-// requestAccess уронит процесс, поэтому только читаем, если уже разрешено.
-static BOOL DLCalendarAvailable(void) {
-	NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
-	if (!info[@"NSCalendarsUsageDescription"] && !info[@"NSCalendarsFullAccessUsageDescription"]) return NO;
-	return [EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent] == EKAuthorizationStatusAuthorized;
-}
-
 @interface DLWidgetCard : UIView
 @property (nonatomic, strong) UILabel *iconLabel;
 @property (nonatomic, strong) UILabel *titleLabel;
@@ -340,7 +336,6 @@ static BOOL DLCalendarAvailable(void) {
 @implementation DLWidgetsView {
 	DLWidgetCard *_batteryCard;
 	DLWidgetCard *_calendarCard;
-	EKEventStore *_store;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -394,46 +389,18 @@ static BOOL DLCalendarAvailable(void) {
 - (void)refreshCalendar {
 	_batteryCard.hidden = !(DLWidgetBattery);
 	_calendarCard.hidden = !(DLWidgetCalendar);
-
 	if (!DLWidgetCalendar) return;
 
-	if (!DLCalendarAvailable()) {
-		NSDateFormatter *df = [[NSDateFormatter alloc] init];
-		df.locale = [NSLocale localeWithLocaleIdentifier:@"ru_RU"];
-		df.dateFormat = @"EEEE, d MMMM";
-		NSString *s = [df stringFromDate:[NSDate date]];
-		if (s.length > 0) {
-			s = [[[s substringToIndex:1] uppercaseString] stringByAppendingString:[s substringFromIndex:1]];
-		}
-		[_calendarCard setValue:s];
-		return;
+	// Никакого EventKit: у SpringBoard нет доступа к календарю, а
+	// обращение к EKEventStore может убить процесс через TCC.
+	NSDateFormatter *df = [[NSDateFormatter alloc] init];
+	df.locale = [NSLocale localeWithLocaleIdentifier:@"ru_RU"];
+	df.dateFormat = @"EEEE, d MMMM";
+	NSString *s = [df stringFromDate:[NSDate date]];
+	if (s.length > 0) {
+		s = [[[s substringToIndex:1] uppercaseString] stringByAppendingString:[s substringFromIndex:1]];
 	}
-
-	if (!_store) _store = [[EKEventStore alloc] init];
-	NSDate *now = [NSDate date];
-	NSDate *end = [now dateByAddingTimeInterval:60 * 60 * 36];
-	NSPredicate *p = [_store predicateForEventsWithStartDate:now endDate:end calendars:nil];
-	NSArray *events = [[_store eventsMatchingPredicate:p]
-		sortedArrayUsingComparator:^NSComparisonResult(EKEvent *a, EKEvent *b) {
-			return [a.startDate compare:b.startDate];
-		}];
-
-	EKEvent *next = nil;
-	for (EKEvent *e in events) {
-		if (e.isAllDay) continue;
-		if ([e.endDate timeIntervalSinceDate:now] <= 0) continue;
-		next = e;
-		break;
-	}
-
-	if (next) {
-		NSDateFormatter *df = [[NSDateFormatter alloc] init];
-		df.dateFormat = @"HH:mm";
-		NSString *title = next.title.length ? next.title : @"Событие";
-		[_calendarCard setValue:[NSString stringWithFormat:@"%@ · %@", [df stringFromDate:next.startDate], title]];
-	} else {
-		[_calendarCard setValue:@"Нет событий"];
-	}
+	[_calendarCard setValue:s];
 }
 
 - (void)refresh {
@@ -675,14 +642,15 @@ static void DLApplyWallpaperToView(UIView *view) {
 }
 
 static void DLRefreshWallpaper(void) {
-	UIView *v = gDLLockScreenView ?: DLLockScreenViewFromManager();
-	DLApplyWallpaperToView(v);
+	// Только по уже известной вью локскрина: лишний дёргань приватного
+	// менеджера из фона (например, при смене настроек) не нужен.
+	DLApplyWallpaperToView(gDLLockScreenView);
 }
 
+// Только запоминаем вью. Менять иерархию прямо из layoutSubviews нельзя —
+// это и было самой вероятной причиной падения SpringBoard в safe mode.
 static void DLNoteLockScreenView(UIView *v) {
-	if (!v) return;
-	gDLLockScreenView = v;
-	DLApplyWallpaperToView(v);
+	if (v) gDLLockScreenView = v;
 }
 
 // ---- доступ к SpringBoard без привязки к приватным заголовкам ----
@@ -728,7 +696,8 @@ static BOOL DLLockScreenIsShowing(void) {
 			return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isLockScreenVisible));
 		}
 	}
-	UIView *v = gDLLockScreenView ?: DLLockScreenViewFromManager();
+	// Без вызова приватного менеджера: только уже известная вью.
+	UIView *v = gDLLockScreenView;
 	return v != nil && v.window != nil;
 }
 
@@ -1524,8 +1493,12 @@ static BOOL DLLockScreenIsShowing(void) {
 
 // ==================== Сторож состояния локскрина =====================
 // Хуки на приватные классы могут не сработать на нестандартной сборке
-// iOS 12, поэтому раз в 0.5 с на всякий случай находим локскрин сами:
-// вешаем жест, применяем часы и виджеты, возвращаем обои.
+// iOS 12, поэтому раз в секунду проверяем локскрин сами. Вся работа —
+// строго на main-потоке и не во время layout-прохода.
+
+static BOOL gDLWatcherReady = NO;
+static BOOL gDLSyncScheduled = NO;
+static NSTimeInterval gDLLastLockProbe = 0.0;
 
 @interface DLLockWatcher : NSObject
 + (instancetype)shared;
@@ -1545,7 +1518,8 @@ static BOOL DLLockScreenIsShowing(void) {
 - (void)start {
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
-		NSTimer *t = [NSTimer timerWithTimeInterval:0.5 target:self
+		gDLWatcherReady = YES;
+		NSTimer *t = [NSTimer timerWithTimeInterval:1.0 target:self
 			selector:@selector(onTick:) userInfo:nil repeats:YES];
 		[[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
 	});
@@ -1554,32 +1528,66 @@ static BOOL DLLockScreenIsShowing(void) {
 - (void)onTick:(NSTimer *)t { [self sync]; }
 
 - (void)sync {
-	if (!DLLockScreenIsShowing()) {
-		// Локскрина нет — закрываем галерею, если она почему-то осталась.
-		[[DLOverlay shared] close];
-		return;
+	if (!gDLWatcherReady || !DLEnabled) return;
+	if (gDLSyncScheduled) return; // защита от реентерабельного вызова
+	gDLSyncScheduled = YES;
+
+	@try {
+		BOOL locked = DLLockScreenIsShowing();
+		if (!locked) {
+			gDLSyncScheduled = NO;
+			[[DLOverlay shared] close];
+			return;
+		}
+
+		UIView *lv = gDLLockScreenView;
+		if (!lv || !lv.window) {
+			// Приватный менеджер трогаем не чаще раза в 3 секунды.
+			NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+			if (now - gDLLastLockProbe >= 3.0) {
+				gDLLastLockProbe = now;
+				UIView *fresh = DLLockScreenViewFromManager();
+				if (fresh && fresh.window) lv = fresh;
+			}
+		}
+		if (!lv || !lv.window || lv.hidden || lv.alpha < 0.01) {
+			gDLSyncScheduled = NO;
+			return;
+		}
+
+		gDLLockScreenView = lv;
+		[[DLGesture shared] attach:lv];
+		[[DLGesture shared] attach:lv.window];
+
+		DLApplyWallpaperToView(lv);
+		UIView *clock = DLClockViewForLock(lv);
+		if (clock) DLApplyClockToDateView(clock);
+		[[DLWidgetsController shared] layoutForLockView:lv];
 	}
-
-	UIView *lv = gDLLockScreenView;
-	if (!lv || !lv.window) {
-		UIView *fresh = DLLockScreenViewFromManager();
-		if (fresh && fresh.window) lv = fresh;
+	@catch (NSException *e) {
+		NSLog(@"[dinalock] sync failed: %@", e);
 	}
-	if (!lv || !lv.window) return;
-
-	DLNoteLockScreenView(lv);
-	[[DLGesture shared] attach:lv];
-	if (lv.window) [[DLGesture shared] attach:lv.window];
-
-	UIView *clock = DLClockViewForLock(lv);
-	if (clock) DLApplyClockToDateView(clock);
-	[[DLWidgetsController shared] layoutForLockView:lv];
+	@finally {
+		gDLSyncScheduled = NO;
+	}
 }
 
 @end
 
+// Отложенный запуск sync: из layoutSubviews/нотификаций только просим,
+// а всю работу делаем на следующем проходе runloop'а.
+static void DLRequestSync(void) {
+	if (gDLSyncScheduled) return;
+	gDLSyncScheduled = YES;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		gDLSyncScheduled = NO;
+		[[DLLockWatcher shared] sync];
+	});
+}
+
 static void DLStateCallback(CFNotificationCenterRef center, void *observer,
 		CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+	if (!gDLWatcherReady) return;
 	dispatch_async(dispatch_get_main_queue(), ^{
 		[[DLLockWatcher shared] sync];
 	});
@@ -1594,17 +1602,13 @@ static void DLStateCallback(CFNotificationCenterRef center, void *observer,
 	UIView *v = (UIView *)self;
 	if (!v.window) return;
 	DLApplyClockToDateView(v);
-	UIView *lv = gDLLockScreenView ?: DLLockScreenViewFromManager();
-	if (lv && lv != v) [[DLWidgetsController shared] layoutForLockView:lv];
 	[[DLGesture shared] attach:v.window];
+	DLRequestSync();
 }
 
 - (void)layoutSubviews {
 	%orig;
-	UIView *v = (UIView *)self;
-	DLApplyClockToDateView(v);
-	UIView *lv = gDLLockScreenView ?: DLLockScreenViewFromManager();
-	if (lv) [[DLWidgetsController shared] layoutForLockView:lv];
+	DLApplyClockToDateView((UIView *)self);
 }
 
 %end
@@ -1625,8 +1629,7 @@ static void DLStateCallback(CFNotificationCenterRef center, void *observer,
 		UIView *clock = DLFindClockView(root, 0);
 		if (clock) DLApplyClockToDateView(clock);
 	}
-	UIView *lv = gDLLockScreenView ?: DLLockScreenViewFromManager();
-	if (lv) [[DLWidgetsController shared] layoutForLockView:lv];
+	DLRequestSync();
 }
 
 %end
@@ -1638,6 +1641,7 @@ static void DLStateCallback(CFNotificationCenterRef center, void *observer,
 	UIView *v = ((UIViewController *)self).view;
 	DLNoteLockScreenView(v);
 	[[DLGesture shared] attach:v];
+	DLRequestSync();
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -1645,13 +1649,13 @@ static void DLStateCallback(CFNotificationCenterRef center, void *observer,
 	UIView *v = ((UIViewController *)self).view;
 	DLNoteLockScreenView(v);
 	[[DLGesture shared] attach:v];
+	DLRequestSync();
 }
 
 - (void)viewDidLayoutSubviews {
 	%orig;
-	UIView *v = ((UIViewController *)self).view;
-	DLNoteLockScreenView(v);
-	[[DLWidgetsController shared] layoutForLockView:v];
+	DLNoteLockScreenView(((UIViewController *)self).view);
+	DLRequestSync();
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -1669,6 +1673,7 @@ static void DLStateCallback(CFNotificationCenterRef center, void *observer,
 	UIView *v = ((UIViewController *)self).view;
 	DLNoteLockScreenView(v);
 	[[DLGesture shared] attach:v];
+	DLRequestSync();
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -1676,13 +1681,13 @@ static void DLStateCallback(CFNotificationCenterRef center, void *observer,
 	UIView *v = ((UIViewController *)self).view;
 	DLNoteLockScreenView(v);
 	[[DLGesture shared] attach:v];
+	DLRequestSync();
 }
 
 - (void)viewDidLayoutSubviews {
 	%orig;
-	UIView *v = ((UIViewController *)self).view;
-	DLNoteLockScreenView(v);
-	[[DLWidgetsController shared] layoutForLockView:v];
+	DLNoteLockScreenView(((UIViewController *)self).view);
+	DLRequestSync();
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -1704,8 +1709,11 @@ static void DLStateCallback(CFNotificationCenterRef center, void *observer,
 		CFSTR("com.apple.springboard.lockstate"), NULL,
 		CFNotificationSuspensionBehaviorDeliverImmediately);
 
-	dispatch_async(dispatch_get_main_queue(), ^{
-		[[DLLockWatcher shared] start];
-		[[DLLockWatcher shared] sync];
-	});
+	// Даём SpringBoard полностью подняться: раннее дёрганье приватного
+	// менеджера во время загрузки — ещё один путь в safe mode.
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)),
+		dispatch_get_main_queue(), ^{
+			[[DLLockWatcher shared] start];
+			[[DLLockWatcher shared] sync];
+		});
 }
