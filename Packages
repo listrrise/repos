@@ -33,38 +33,32 @@ Name: dinagestures
 Author: listrise
 
 Package: com.listrise.dinalock
+Version: 0.1.7
 Architecture: iphoneos-arm
-Version: 0.1.6
 Section: Tweaks (iOS 12-15)
 Maintainer: listrise
-Installed-Size: 468
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 12.0)
-Filename: debs/com.listrise.dinalock_0.1.6_iphoneos-arm.deb
-Size: 56434
-MD5sum: 6e3c667e3a70085dc471c0807dd9bbeb
-SHA1: 202185d6037a561bbd20914e0742ecd46c94f3da
-SHA256: e5438775a7c9d675584f83071f0c43ad43d083bbd89db4e173368a73a092275e
-SHA512: ef13a542dba1a4e19c022d3150bcf2e0854c3615b554a94d54efef2b3755e3a5801869f93d6fce2b55c5f3cf0e0238254cbce5620dbe7cec2c54892e256fdf00
+Installed-Size: 468
+Filename: debs/com.listrise.dinalock_0.1.7_iphoneos-arm.deb
+Size: 58166
+MD5sum: c33dfc437fea209e889d9a26b28851c0
+SHA1: 88df97383142f3aabf6daa657bb9b51b7281f339
+SHA256: d465f3d5411c3e1ef4f1307e6bea4e8370ee1abcff7471f7187b5d12865395b9
 Description: Экран блокировки как в iOS 16: галерея обоев, настройка часов, виджеты
-Name: dinalock
-Author: listrise
 
 Package: com.listrise.dinalock
+Version: 0.1.7
 Architecture: iphoneos-arm64
-Version: 0.1.6
 Section: Tweaks (iOS 12-15)
 Maintainer: listrise
-Installed-Size: 468
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 12.0)
-Filename: debs/com.listrise.dinalock_0.1.6_iphoneos-arm64.deb
-Size: 56410
-MD5sum: c53f12f521ed6f87850d336362c38e0f
-SHA1: 30ab459ea69cf013877a9656eeefffa41c96b638
-SHA256: 47fe0221d43421c28bdac2d0a8cfccbf46e8d0f7b7928bed4ebf80642fac958b
-SHA512: 6dc09e8b4052ed359ad47f7ad83597f0eb5e1f1c866df3e55e559f9b8cc9acfedf698a6ea674a5ecea86cff195bf54e271c9f4585f1134971683eaab027053dc
+Installed-Size: 468
+Filename: debs/com.listrise.dinalock_0.1.7_iphoneos-arm64.deb
+Size: 58244
+MD5sum: 833a4726e783be68341921e3e9ae22ea
+SHA1: f9071b1276e26c9496734fab87cf63aa6215d023
+SHA256: ac830f312554937bd1f5867297f59a1296ebf3286b5fc95679c0806b4f501725
 Description: Экран блокировки как в iOS 16: галерея обоев, настройка часов, виджеты
-Name: dinalock
-Author: listrise
 
 Package: com.listrise.dinapenis
 Architecture: iphoneos-arm
@@ -133,4 +127,3 @@ SHA512: a01060f900587cbde166cd8b4a081d2a18c596987578f03281c1362f156814e596215d03
 Description: Face ID на iPhone 5s через фронтальную камеру: разблокировка с оставлением на локскрине, повтор после свайпа, добавление лица в настройках.
 Name: FaceUnlock
 Author: listrise
-
