@@ -79,6 +79,37 @@ static void DLPrefsCallback(CFNotificationCenterRef center, void *observer,
 
 // ============================ Хелперы ================================
 
+static NSString *const kDLLogPath = @"/var/mobile/Library/Preferences/com.listrise.dinalock.log";
+
+static void DLLog(NSString *fmt, ...) {
+	va_list ap;
+	va_start(ap, fmt);
+	NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+	va_end(ap);
+	NSLog(@"[dinalock] %@", msg);
+
+	static NSDateFormatter *df = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		df = [[NSDateFormatter alloc] init];
+		df.dateFormat = @"HH:mm:ss.SSS";
+	});
+	NSString *line = [NSString stringWithFormat:@"%@ %@\n", [df stringFromDate:[NSDate date]], msg];
+
+	NSFileManager *fm = [NSFileManager defaultManager];
+	if (![fm fileExistsAtPath:kDLLogPath]) {
+		[fm createFileAtPath:kDLLogPath contents:nil attributes:nil];
+	}
+	NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:kDLLogPath];
+	if (!fh) return;
+	@try {
+		[fh seekToEndOfFile];
+		[fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+	}
+	@catch (__unused NSException *e) {}
+	[fh closeFile];
+}
+
 static const void *kDLGestureKey  = &kDLGestureKey;
 static const void *kDLOrigFontKey = &kDLOrigFontKey;
 static const void *kDLWidgetsKey  = &kDLWidgetsKey;
@@ -682,23 +713,56 @@ static UIView *DLLockScreenViewFromManager(void) {
 	return ((UIViewController *)vc).view;
 }
 
+// Второй путь: ищем контроллер локскрина в дереве окон. Нужен, если в
+// SBLockScreenManager нет ожидаемого селектора (нестандартная сборка).
+static UIView *DLSearchVCTree(UIViewController *vc, NSInteger depth) {
+	if (!vc || depth > 8) return nil;
+	NSString *cn = NSStringFromClass([vc class]);
+	if ([cn rangeOfString:@"LockScreen" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+		return vc.isViewLoaded ? vc.view : nil;
+	}
+	for (UIViewController *c in vc.childViewControllers) {
+		UIView *v = DLSearchVCTree(c, depth + 1);
+		if (v) return v;
+	}
+	return DLSearchVCTree(vc.presentedViewController, depth + 1);
+}
+
+static UIView *DLFindLockScreenView(void) {
+	UIView *v = DLLockScreenViewFromManager();
+	if (v && v.window && !v.hidden && v.alpha > 0.01) return v;
+
+	for (UIWindow *w in [UIApplication sharedApplication].windows) {
+		UIView *found = DLSearchVCTree(w.rootViewController, 0);
+		if (found && found.window == w && !found.hidden && found.alpha > 0.01) return found;
+	}
+	return v;
+}
+
 // Реально ли сейчас показан локскрин (а не домашний экран).
 static BOOL DLLockScreenIsShowing(void) {
 	id m = DLSBLockScreenManager();
+	BOOL answered = NO;
+	BOOL locked = NO;
 	if (m) {
 		if ([m respondsToSelector:@selector(isUILocked)]) {
-			return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isUILocked));
-		}
-		if ([m respondsToSelector:@selector(isLocked)]) {
-			return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isLocked));
-		}
-		if ([m respondsToSelector:@selector(isLockScreenVisible)]) {
-			return ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isLockScreenVisible));
+			answered = YES;
+			locked = ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isUILocked));
+		} else if ([m respondsToSelector:@selector(isLocked)]) {
+			answered = YES;
+			locked = ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isLocked));
+		} else if ([m respondsToSelector:@selector(isLockScreenVisible)]) {
+			answered = YES;
+			locked = ((BOOL (*)(id, SEL))objc_msgSend)(m, @selector(isLockScreenVisible));
 		}
 	}
-	// Без вызова приватного менеджера: только уже известная вью.
-	UIView *v = gDLLockScreenView;
-	return v != nil && v.window != nil;
+	// Если менеджер отвечает — доверяем ему. Скан дерева окон только как
+	// запасной путь: на разблокированном экране вью локскрина может ещё
+	// висеть в иерархии, и по ней легко открыть галерею с домашнего экрана.
+	if (answered) return locked;
+
+	UIView *v = DLFindLockScreenView();
+	return v != nil && v.window != nil && !v.hidden && v.alpha > 0.01;
 }
 
 // ===================== Окно-оверлей поверх локскрина =================
@@ -1425,6 +1489,7 @@ static BOOL DLLockScreenIsShowing(void) {
 	lp.delaysTouchesEnded = NO;
 	lp.delegate = self;
 	[view addGestureRecognizer:lp];
+	DLLog(@"gesture attached to %@ %p", NSStringFromClass([view class]), view);
 
 	// запасной вариант: свайп двумя пальцами вниз
 	UISwipeGestureRecognizer *sw = [[UISwipeGestureRecognizer alloc]
@@ -1452,9 +1517,11 @@ static BOOL DLLockScreenIsShowing(void) {
 		    [v isKindOfClass:[UITableViewCell class]] ||
 		    [v isKindOfClass:[UICollectionViewCell class]] ||
 		    [cn rangeOfString:@"Notification"].location != NSNotFound) {
+			DLLog(@"long press ignored on %@", cn);
 			return;
 		}
 	}
+	DLLog(@"long press began on %@", NSStringFromClass([host class]));
 	[self trigger];
 }
 
@@ -1466,7 +1533,7 @@ static BOOL DLLockScreenIsShowing(void) {
 	if (!DLLockScreenIsShowing()) return NO;
 	UIView *lv = gDLLockScreenView;
 	if (!lv) {
-		lv = DLLockScreenViewFromManager();
+		lv = DLFindLockScreenView();
 		if (lv) gDLLockScreenView = lv;
 	}
 	if (!lv || !lv.window) return NO;
@@ -1475,10 +1542,17 @@ static BOOL DLLockScreenIsShowing(void) {
 }
 
 - (void)trigger {
-	if (!DLEnabled || !DLLongPress) return;
+	if (!DLEnabled || !DLLongPress) {
+		DLLog(@"trigger: disabled (enabled=%d longpress=%d)", DLEnabled, DLLongPress);
+		return;
+	}
 	if ([[DLOverlay shared] isOpen]) return;
 	// Экран блокировки должен быть реально на экране.
-	if (![self lockScreenVisible]) return;
+	if (![self lockScreenVisible]) {
+		DLLog(@"trigger: lock screen not visible (locked=%d)", DLLockScreenIsShowing());
+		return;
+	}
+	DLLog(@"trigger: opening gallery");
 
 	UIImpactFeedbackGenerator *h =
 		[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
@@ -1519,6 +1593,7 @@ static NSTimeInterval gDLLastLockProbe = 0.0;
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
 		gDLWatcherReady = YES;
+		DLLog(@"watcher started");
 		NSTimer *t = [NSTimer timerWithTimeInterval:1.0 target:self
 			selector:@selector(onTick:) userInfo:nil repeats:YES];
 		[[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
@@ -1533,6 +1608,12 @@ static NSTimeInterval gDLLastLockProbe = 0.0;
 	gDLSyncScheduled = YES;
 
 	@try {
+		// Жест вешаем на все окна SpringBoard: даже если вью локскрина не
+		// нашлась, удержание на экране блокировки всё равно сработает.
+		for (UIWindow *w in [UIApplication sharedApplication].windows) {
+			[[DLGesture shared] attach:w];
+		}
+
 		BOOL locked = DLLockScreenIsShowing();
 		if (!locked) {
 			gDLSyncScheduled = NO;
@@ -1546,8 +1627,7 @@ static NSTimeInterval gDLLastLockProbe = 0.0;
 			NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
 			if (now - gDLLastLockProbe >= 3.0) {
 				gDLLastLockProbe = now;
-				UIView *fresh = DLLockScreenViewFromManager();
-				if (fresh && fresh.window) lv = fresh;
+				lv = DLFindLockScreenView();
 			}
 		}
 		if (!lv || !lv.window || lv.hidden || lv.alpha < 0.01) {
@@ -1555,6 +1635,9 @@ static NSTimeInterval gDLLastLockProbe = 0.0;
 			return;
 		}
 
+		if (gDLLockScreenView != lv) {
+			DLLog(@"lock screen view: %@ %p", NSStringFromClass([lv class]), lv);
+		}
 		gDLLockScreenView = lv;
 		[[DLGesture shared] attach:lv];
 		[[DLGesture shared] attach:lv.window];
@@ -1698,7 +1781,9 @@ static void DLStateCallback(CFNotificationCenterRef center, void *observer,
 %end
 
 %ctor {
+	[[NSFileManager defaultManager] removeItemAtPath:kDLLogPath error:nil];
 	DLLoadPrefs();
+	DLLog(@"loaded, enabled=%d longpress=%d", DLEnabled, DLLongPress);
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
 		(CFNotificationCallback)DLPrefsCallback, (__bridge CFStringRef)kDLNotify, NULL,
 		CFNotificationSuspensionBehaviorDeliverImmediately);
