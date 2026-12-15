@@ -6,11 +6,11 @@ Maintainer: listrise
 Installed-Size: 156
 Depends: mobilesubstrate
 Filename: debs/com.listrise.dinagestures_0.1.0_iphoneos-arm.deb
-Size: 9642
-MD5sum: aa33b19948433abbb32ee89e03558007
-SHA1: ce121ae1ff957de5de5c0734c9eaf43d9c4898a6
-SHA256: ef728d8283706ec77f59f7061567d778cdee35b8fc66c687c0e9f3983316bada
-SHA512: 5b046cb1c5fd76b33097622c714dc11e81c1497c0df97cfa7a29ae477b80e4d40c1331e31f0de9b164b31f35d3ab6782deeca8bbe22238198121a42638134496
+Size: 9632
+MD5sum: 187cd5a59d9854d992501aec3c8100a1
+SHA1: 13eddffea5fd6dd1d922cc6ee3924a4bc57fd98b
+SHA256: fafc33a6dc6ea8328d4e8418dbd2d8348f96d7f1e4b3207fd74399b2717c6a38
+SHA512: 45b847624bb2e62665a0e9f23b349cff557c2b2e50717b3400beedbf3a9a256892c31a60a80d292149998f0907465c087bffc2aa2b08f879a86b63e91122f25c
 Description: Жесты iPhone X и полоска-индикатор
 Name: dinagestures
 Author: listrise
@@ -23,11 +23,11 @@ Maintainer: listrise
 Installed-Size: 156
 Depends: mobilesubstrate
 Filename: debs/com.listrise.dinagestures_0.1.0_iphoneos-arm64.deb
-Size: 9730
-MD5sum: f329fd70cba9b322fc5bc94a701cc395
-SHA1: 145671b06235c44fa34f4ffeba09d784ac1c36f5
-SHA256: a70ab0ed651a6e037564667641ad1904ca523ec7907075d51237ceaa836b2bb6
-SHA512: 1824cc0bc5e43f03793a87ca88bd39e0936fec69a968cb2ae179e9023576fa6f44fa054cdf08451c76ef628e292b4b676807978305f49f72d524aabc65da279e
+Size: 9716
+MD5sum: 41dfaae285b6efc25e8ad7533f2e0bbe
+SHA1: 6d3d40bf2e0a7a41f54cd32f8e4cafe53c318f17
+SHA256: 00c3264782108482d387026c3cf51f97d21613e3ed6dfb1530a2c8c1aea9ed77
+SHA512: f59afae44fe026131b6e4339bccece1b5851634b73f51bedd9280bc2ede70f4737c51640f6d310463ebff87c36dec99d5d98a00420f14118ef2d605711f73405
 Description: Жесты iPhone X и полоска-индикатор
 Name: dinagestures
 Author: listrise
@@ -40,11 +40,11 @@ Maintainer: listrise
 Installed-Size: 484
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 12.0)
 Filename: debs/com.listrise.dinalock_0.1.5_iphoneos-arm.deb
-Size: 57790
-MD5sum: 22516ccf63ba8b14572a2293a4410e3e
-SHA1: 5aaa7990c04dfdbf33e1a8740740446729a8f15d
-SHA256: 163dc94d0c925ebc02189bd1ee82babd4a1c987bca0f118290c84b41a305f1b6
-SHA512: 4f88f820bbcc352e3558e0435912e36bb8524ca04238026db68ebbe16462197f0be632098398cecc5c4f54fd9b14769e081f4a9032d30d367fcdb70a7a98dab6
+Size: 57698
+MD5sum: 728c43f0ede7193b6e74f5a480c04e08
+SHA1: 5b0c74e4c916e3a02165416fe34112b4d427f1be
+SHA256: cfe02cbd3ee28aca351de51e00652036f6042c0c5a6c32db1c6e521b737ae490
+SHA512: 038888304dd111129ff1fd98efd1206ecb7c3f81caca63c8958dea9574da386f7deb102ce46cabbfdc6467d779bd2db09dcfcd4594a588971c4dbbdfd92457a3
 Description: Экран блокировки как в iOS 16: галерея обоев, настройка часов, виджеты
 Name: dinalock
 Author: listrise
@@ -57,11 +57,11 @@ Maintainer: listrise
 Installed-Size: 484
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 12.0)
 Filename: debs/com.listrise.dinalock_0.1.5_iphoneos-arm64.deb
-Size: 57846
-MD5sum: 35803769365fefe08f3d67cb2b4268e5
-SHA1: 173114286cddefaf2f9257f4a205ca9f43c5c685
-SHA256: 75e1e7bf5146d98bbfb8069a6355656dc5ec811be2baa3eb34d6692829063993
-SHA512: fe836954afbbce5dc557977ae7e96274a89a591b454d7ad3b9d74eb5b365ee754cc86e58502c6a9f9558877c86bf2b7b797971178f65805c94d04ed52b1fdc17
+Size: 57870
+MD5sum: bb64adaa84826eb3e17c41f9664171aa
+SHA1: 81bf36ce7036c8d9211877cdd0690bdfaac70104
+SHA256: f20bc5d83309456603b9c0fed09eae2dfbb2c6b8720ad5ff56ce8c13bf5d4496
+SHA512: 3715fae394c73d9e4a97aed692dc25650a907fbc3b42bee910209af4c0e3be3634c5914e4a4490874645c9a6af3fd1e66da70f8bfbf0987337ea16ad216d6757
 Description: Экран блокировки как в iOS 16: галерея обоев, настройка часов, виджеты
 Name: dinalock
 Author: listrise
@@ -75,10 +75,10 @@ Installed-Size: 428
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 12.0)
 Filename: debs/com.listrise.dinapenis_0.6.0_iphoneos-arm.deb
 Size: 46620
-MD5sum: 0c3e76481b35a1c932ca4768cdb8b862
-SHA1: 49fb96a41a05d7df56ee75acb6f36528e424c872
-SHA256: 31f6e32a467a9491d400ef0872cbbc2b2100c6e53afd9e7daf66c3f9a3d5295c
-SHA512: dbeed08da2e62b2e3406e99f6e331c7945e7b769c4c9ce12c7e0811a2c8565d486d98fff96a5d319111186d4102f654238a0a87bbfc763b8312cb4104b8b581b
+MD5sum: 23a72f7f995de8ca5e4fd9713cb6f92d
+SHA1: b72655092e439abc4ccceab181dfe74cf0304823
+SHA256: 3eb2f68bc6e675f5f94865ce07b7f4106f465f3e0a96fcd8f606602665cdda14
+SHA512: 984e8095c4f7d33e0431b2658a2ffb818f7a8feaecc5fc435843e8683806a4d13e14eb535284ea76bbebf9be4109c606054b726f768206c24dfe831abf08747f
 Description: Dynamic Island как на iPhone 14 Pro, для iOS 12-15
 Name: dinapenis
 Author: listrise
@@ -91,11 +91,11 @@ Maintainer: listrise
 Installed-Size: 428
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 12.0)
 Filename: debs/com.listrise.dinapenis_0.6.0_iphoneos-arm64.deb
-Size: 46716
-MD5sum: 331ef013db8e511875c790e9cad92025
-SHA1: c9890a3b40d40658ef520592c5258a72761fb82a
-SHA256: d9a20ba105feedac359e7730dfd8a5be372e395cf3dd02d721a093aaab2d60be
-SHA512: 11746a231582944df5a99f8aba8b9ee8c5c74b171d4089442602255fcb09872eadbf0df8140c99faefb93289426da5d63a44d08a7ba0adabd09232df76e75199
+Size: 46754
+MD5sum: 967be839c70bfd2259eea75dc02d88d1
+SHA1: 7a33d3e28312e11898afbbfd6c30ef02b3829c75
+SHA256: 109aad538e4d18e2f25915dc71a161d6bb01fb8cb3d5d33836fb80dafd20bd10
+SHA512: cd9d87fadd18d6ba764604eb91e84325b3c08122355a1334963401a5ee2625294492c5f3b2dfc0ad1494b9f643a077f925bff278327627954cb8314d823c3a21
 Description: Dynamic Island как на iPhone 14 Pro, для iOS 12-15
 Name: dinapenis
 Author: listrise
@@ -108,11 +108,11 @@ Maintainer: listrise
 Installed-Size: 388
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 12.0)
 Filename: debs/com.listrise.faceunlock_0.1.0_iphoneos-arm.deb
-Size: 35950
-MD5sum: 061d1b07798e97a4f923647b2dc561c5
-SHA1: 736086b515881254caa9278c6ffb09dae1c73f0b
-SHA256: 3deb0674bffc780e80370e705eeb018ae87872715a8ab77fa2740d3026a75be2
-SHA512: d15d44312f03576c7f4c369bdc9ec20068ff9d7e0959bfb880bc374c8c30c32810a0cb5d668dfab24d7c075315cbeaa0cd7514971ce814a2855921a7aad8b530
+Size: 35946
+MD5sum: 5515090d57174c45a92907e974116d55
+SHA1: 6a2606c94a3fdbc7154bda60b7d670c735bb91f7
+SHA256: 36c401e6ebeae5cdc231c7357c716803c1d908ddcff01a847f7079451a0b6753
+SHA512: 2913adb7704bfd89dd67143567422e9a2ef764f90dad5bcb50f385e360c4d0059b8798ad3a7738f40e9c4a723981765f111a90e3ebbf526731b4ccd62e34bf8b
 Description: Face ID на iPhone 5s через фронтальную камеру: разблокировка с оставлением на локскрине, повтор после свайпа, добавление лица в настройках.
 Name: FaceUnlock
 Author: listrise
@@ -125,11 +125,11 @@ Maintainer: listrise
 Installed-Size: 388
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 12.0)
 Filename: debs/com.listrise.faceunlock_0.1.0_iphoneos-arm64.deb
-Size: 36052
-MD5sum: 98add2d72b33e0b0116074b7ee3e0b2f
-SHA1: ae66e339cb105f1beb5d372f40501c99be0ed4ec
-SHA256: ba33adcd6b199cc0dc6b8b7c58d53490f250ddc27b8cc56356940e7086e35a50
-SHA512: 6d9964b7bf87c209069ff4fa12c218fe9345b6cfef060b5b088925eae6e055adc8d2baaefc09cfcabcb8b0c48581480c5c383b0a0c8498b86c90c2da70c39182
+Size: 36152
+MD5sum: 30d993534d9c9e070a3e427a4ca72fb1
+SHA1: 4db75b9991c43bede88120581c67d3ec892196c5
+SHA256: 696a2adce484fed8bbb9b992e7fdbd2496cf7dae589ca1aaf70881f2b357dbf5
+SHA512: 611682d2a022a47442283ee3e1c1efe5f299c3f50d929b42354474fc13a384a9af4267967a3fe7f6b20debe34dc0da96406b3c1ec978355688b4ed2f6cc2373e
 Description: Face ID на iPhone 5s через фронтальную камеру: разблокировка с оставлением на локскрине, повтор после свайпа, добавление лица в настройках.
 Name: FaceUnlock
 Author: listrise
