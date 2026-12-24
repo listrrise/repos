@@ -30,6 +30,12 @@ jobs:
           make -C gestures package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           cp gestures/packages/*.deb packages/
 
+      - name: Build zgesture .debs
+        run: |
+          make -C zgesture package FINALPACKAGE=1
+          make -C zgesture package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          cp zgesture/packages/*.deb packages/
+
       # dinalock — отдельный пакет со своим control, поэтому собирается
       # из своей директории, отдельно от корневого aggregate.
       - name: Build dinalock .debs
@@ -73,7 +79,7 @@ jobs:
           if command -v apt-ftparchive >/dev/null 2>&1; then
             apt-ftparchive packages debs > Packages
           else
-            dpkg-scanpackages debs /dev/null > Packages
+            dpkg-scanpackages --multiversion debs /dev/null > Packages
           fi
           gzip -kf Packages
           bzip2 -kf Packages

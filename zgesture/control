@@ -1,0 +1,10 @@
+Package: com.listrise.zgesture
+Name: zgesture
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: Системные жесты навигации и нижняя полоска для iPhone с кнопкой Home на iOS 12
+Maintainer: listrise
+Author: listrise
+Section: Tweaks (iOS 12)
+Depends: mobilesubstrate, firmware (>= 12.0), firmware (<< 13.0)
+Conflicts: com.listrise.dinagestures

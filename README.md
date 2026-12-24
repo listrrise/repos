@@ -1,4 +1,4 @@
-# dinapenis + dinagestures + dinalock + FaceUnlock
+# dinapenis + dinagestures + zgesture + dinalock + FaceUnlock
 
 **Sileo-репозиторий:** `listrrepo.xyz.ci или listrrise.github.io/repos`
 
@@ -23,6 +23,14 @@
 - Подъём контента (+20pt к safe area снизу, настраивается 0–34),
   чтобы полоска не наезжала на кнопки. Алерты не трогаем.
 - Грузится в SpringBoard (полоска) и все UIKit-приложения (жест + отступ).
+
+## zgesture (v1.0.0) — системные жесты на iOS 12
+
+- Для iPhone с кнопкой Home на iOS 12. Включает нижнюю полоску SpringBoard.
+- Свайп вверх от нижнего края открывает экран «Домой». Свайп вверх с паузой
+  открывает переключатель приложений. Свайп вдоль полоски переключает приложения.
+- Перед установкой удалите `dinagestures`, затем установите `zgesture` и перезапустите SpringBoard.
+- Сборка из корня репозитория — `make -C zgesture package FINALPACKAGE=1`.
 
 ## dinalock (v0.1.7, отдельный твик) — экран блокировки как в iOS 16
 - **Удержание на локскрине** → галерея обоев с кнопкой «Настроить»
